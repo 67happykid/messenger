@@ -6,7 +6,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.messenger.data.user.DemoUserRepo
-import com.example.messenger.ui.screens.AccountUIState
+import com.example.messenger.ui.state.AccountUIState
+import com.example.messenger.ui.state.EmailUiState
+import com.example.messenger.ui.state.PhoneUiState
+import com.example.messenger.ui.state.UsernameUiState
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,7 +24,6 @@ class AccountViewModel(
 
     private val _uiState = MutableStateFlow(
         AccountUIState(
-            username = "",
             isLoading = true
         )
     )
@@ -49,9 +51,15 @@ class AccountViewModel(
                 userRepo.profile.collect { profile ->
                     _uiState.update { currentState ->
                         currentState.copy(
-                            username = profile.username,
-                            email = profile.email,
-                            phone = profile.phone,
+                            username = currentState.username.copy(
+                                value = profile.username
+                            ),
+                            email = currentState.email.copy(
+                                value = profile.email
+                            ),
+                            phone = currentState.phone.copy(
+                                value = profile.phone
+                            ),
                             isLoading = false,
                             loadError = null
                         )
@@ -68,77 +76,94 @@ class AccountViewModel(
         }
     }
 
+    private fun updateUsername(
+        transform: (UsernameUiState) -> UsernameUiState
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                username = transform(state.username)
+            )
+        }
+    }
+
+    private fun updateEmail(
+        transform: (EmailUiState) -> EmailUiState
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                email = transform(state.email)
+            )
+        }
+    }
+
+    private fun updatePhone(
+        transform: (PhoneUiState) -> PhoneUiState
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                phone = transform(state.phone)
+            )
+        }
+    }
+
     fun openUsernameEditor() {
-        _uiState.update { currentState ->
-            currentState.copy(
-                showUsernameDialog = true,
-                usernameDraft = currentState.username,
-                usernameError = null
+        updateUsername {
+            it.copy(
+                isEditorOpen = true,
+                draft = it.value,
+                error = null
             )
         }
     }
 
     fun changeUsernameDraft(value: String) {
-        if (_uiState.value.isSavingUsername) return
-
-        _uiState.update { currentState ->
-            currentState.copy(
-                usernameDraft = value,
-                usernameError = null
-            )
+        updateUsername {
+            if (it.isSaving) it
+            else it.copy(draft = value, error = null)
         }
     }
 
     fun dismissUsernameEditor() {
-        if (_uiState.value.isSavingUsername) return
-
-        _uiState.update { currentState ->
-            currentState.copy(
-                showUsernameDialog = false,
-                usernameError = null
-            )
+        updateUsername {
+            if (it.isSaving) it
+            else it.copy(isEditorOpen = false, error = null)
         }
     }
 
     fun saveUsername() {
-        val currentState = _uiState.value
+        val field = _uiState.value.username
 
-        if (currentState.isSavingUsername) return
+        if (field.isSaving) return
 
-        val username = currentState.usernameDraft
+        val username = field.draft
 
         if (username.length !in 3..32) {
-            _uiState.update {
-                it.copy(
-                    usernameError = "Введите от 3 до 32 символов"
-                )
+            updateUsername {
+                it.copy(error = "Введите от 3 до 32 символов")
             }
             return
         }
 
-        _uiState.update {
-            it.copy(
-                isSavingUsername = true,
-                usernameError = null
-            )
+        updateUsername {
+            it.copy(isSaving = true, error = null)
         }
 
         viewModelScope.launch {
             try {
                 userRepo.updateUsername(username)
 
-                _uiState.update {
+                updateUsername {
                     it.copy(
-                        username = username,
-                        showUsernameDialog = false,
-                        isSavingUsername = false
+                        value = username,
+                        isEditorOpen = false,
+                        isSaving = false
                     )
                 }
             } catch (exception: IOException) {
-                _uiState.update {
+                updateUsername {
                     it.copy(
-                        isSavingUsername = false,
-                        usernameError = "Не удалось сохранить имя. Попробуйте ещё раз"
+                        isSaving = false,
+                        error = "Не удалось сохранить имя. Попробуйте ещё раз"
                     )
                 }
             }
@@ -146,76 +171,65 @@ class AccountViewModel(
     }
 
     fun openEmailEditor() {
-        _uiState.update { currentState ->
-            currentState.copy(
-                showEmailDialog = true,
-                emailDraft = currentState.email.orEmpty(),
-                emailError = null
+        updateEmail {
+            it.copy(
+                isEditorOpen = true,
+                draft = it.value.orEmpty(),
+                error = null
             )
         }
     }
 
     fun changeEmailDraft(value: String) {
-        if (_uiState.value.isSavingEmail) return
-
-        _uiState.update { currentState ->
-            currentState.copy(
-                emailDraft = value,
-                emailError = null
-            )
+        updateEmail {
+            if (it.isSaving) it
+            else it.copy(draft = value, error = null)
         }
     }
 
     fun dismissEmailEditor() {
-        if (_uiState.value.isSavingEmail) return
-
-        _uiState.update { currentState ->
-            currentState.copy(
-                showEmailDialog = false,
-                emailError = null
-            )
+        updateEmail {
+            if (it.isSaving) it
+            else it.copy(isEditorOpen = false, error = null)
         }
     }
 
     fun saveEmail() {
-        val currentState = _uiState.value
+        val field = _uiState.value.email
 
-        if (currentState.isSavingEmail) return
+        if (field.isSaving) return
 
-        val email = currentState.emailDraft.trim()
+        val email = field.draft.trim()
 
         if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-            _uiState.update {
+            updateEmail {
                 it.copy(
-                    emailError = "Введите корректный адрес электронной почты"
+                    error = "Введите корректный адрес электронной почты"
                 )
             }
             return
         }
 
-        _uiState.update {
-            it.copy(
-                isSavingEmail = true,
-                emailError = null
-            )
+        updateEmail {
+            it.copy(isSaving = true, error = null)
         }
 
         viewModelScope.launch {
             try {
                 userRepo.updateEmail(email)
 
-                _uiState.update {
+                updateEmail {
                     it.copy(
-                        email = email,
-                        showEmailDialog = false,
-                        isSavingEmail = false
+                        value = email,
+                        isEditorOpen = false,
+                        isSaving = false
                     )
                 }
             } catch (exception: IOException) {
-                _uiState.update {
+                updateEmail {
                     it.copy(
-                        isSavingEmail = false,
-                        emailError = "Не удалось сохранить почту. Попробуйте ещё раз"
+                        isSaving = false,
+                        error = "Не удалось сохранить почту. Попробуйте ещё раз"
                     )
                 }
             }
@@ -223,43 +237,35 @@ class AccountViewModel(
     }
 
     fun openPhoneEditor() {
-        _uiState.update { currentState ->
-            currentState.copy(
-                showPhoneDialog = true,
-                phoneDraft = currentState.phone.orEmpty(),
-                phoneError = null
+        updatePhone {
+            it.copy(
+                isEditorOpen = true,
+                draft = it.value.orEmpty(),
+                error = null
             )
         }
     }
 
     fun changePhoneDraft(value: String) {
-        if (_uiState.value.isSavingPhone) return
-
-        _uiState.update { currentState ->
-            currentState.copy(
-                phoneDraft = value,
-                phoneError = null
-            )
+        updatePhone {
+            if (it.isSaving) it
+            else it.copy(draft = value, error = null)
         }
     }
 
     fun dismissPhoneEditor() {
-        if (_uiState.value.isSavingPhone) return
-
-        _uiState.update { currentState ->
-            currentState.copy(
-                showPhoneDialog = false,
-                phoneError = null
-            )
+        updatePhone {
+            if (it.isSaving) it
+            else it.copy(isEditorOpen = false, error = null)
         }
     }
 
     fun savePhone() {
-        val currentState = _uiState.value
+        val field = _uiState.value.phone
 
-        if (currentState.isSavingPhone) return
+        if (field.isSaving) return
 
-        val phone = currentState.phoneDraft.filterNot { character ->
+        val phone = field.draft.filterNot { character ->
             character.isWhitespace() ||
                     character == '-' ||
                     character == '(' ||
@@ -269,38 +275,35 @@ class AccountViewModel(
         val phonePattern = Regex("""\+[1-9][0-9]{6,14}""")
 
         if (!phonePattern.matches(phone)) {
-            _uiState.update {
+            updatePhone {
                 it.copy(
-                    phoneError = "Введите номер с + и кодом страны: " +
+                    error = "Введите номер с + и кодом страны: " +
                             "от 7 до 15 цифр"
                 )
             }
             return
         }
 
-        _uiState.update {
-            it.copy(
-                isSavingPhone = true,
-                phoneError = null
-            )
+        updatePhone {
+            it.copy(isSaving = true, error = null)
         }
 
         viewModelScope.launch {
             try {
                 userRepo.updatePhone(phone)
 
-                _uiState.update {
+                updatePhone {
                     it.copy(
-                        phone = phone,
-                        showPhoneDialog = false,
-                        isSavingPhone = false
+                        value = phone,
+                        isEditorOpen = false,
+                        isSaving = false
                     )
                 }
             } catch (exception: IOException) {
-                _uiState.update {
+                updatePhone {
                     it.copy(
-                        isSavingPhone = false,
-                        phoneError = "Не удалось сохранить телефон. " +
+                        isSaving = false,
+                        error = "Не удалось сохранить телефон. " +
                                 "Попробуйте ещё раз"
                     )
                 }

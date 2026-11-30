@@ -41,26 +41,12 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import com.example.messenger.ui.theme.MessengerTheme
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import com.example.messenger.ui.state.AccountUIState
+import com.example.messenger.ui.state.UsernameUiState
+import com.example.messenger.ui.state.EmailUiState
+import com.example.messenger.ui.state.PhoneUiState
 
-data class AccountUIState(
-    val username: String,
-    val email: String? = null,
-    val phone: String? = null,
-    val showUsernameDialog: Boolean = false,
-    val usernameDraft: String = "",
-    val usernameError: String? = null,
-    val isSavingUsername: Boolean = false,
-    val showEmailDialog: Boolean = false,
-    val emailDraft: String = "",
-    val emailError: String? = null,
-    val isSavingEmail: Boolean = false,
-    val showPhoneDialog: Boolean = false,
-    val phoneDraft: String = "",
-    val phoneError: String? = null,
-    val isSavingPhone: Boolean = false,
-    val isLoading: Boolean = false,
-    val loadError: String? = null
-)
+
 
 enum class AccountAction(val title: String) {
     CHANGE_USERNAME("Изменение имени пользователя"),
@@ -153,7 +139,7 @@ fun AccountScreen(
 
                 AccountSettingCard(
                     title = "Имя пользователя",
-                    value = state.username.ifBlank {
+                    value = state.username.value.ifBlank {
                         "Не указано"
                     },
                     icon = Icons.Default.Person,
@@ -164,7 +150,7 @@ fun AccountScreen(
 
                 AccountSettingCard(
                     title = "Электронная почта",
-                    value = state.email
+                    value = state.email.value
                         ?.takeIf { it.isNotBlank() }
                         ?: "Не привязана",
                     icon = Icons.Default.Email,
@@ -175,7 +161,7 @@ fun AccountScreen(
 
                 AccountSettingCard(
                     title = "Телефон",
-                    value = state.phone
+                    value = state.phone.value
                         ?.takeIf { it.isNotBlank() }
                         ?: "Не привязан",
                     icon = Icons.Default.Phone,
@@ -200,7 +186,7 @@ fun AccountScreen(
         }
     }
 
-    if (state.showUsernameDialog) {
+    if (state.username.isEditorOpen) {
         AlertDialog(
             onDismissRequest = onUsernameDismiss,
             title = {
@@ -217,17 +203,17 @@ fun AccountScreen(
                     )
 
                     OutlinedTextField(
-                        value = state.usernameDraft,
+                        value = state.username.draft,
                         onValueChange = onUsernameDraftChange,
                         label = {
                             Text("Новое имя")
                         },
                         singleLine = true,
-                        enabled = !state.isSavingUsername,
-                        isError = state.usernameError != null,
+                        enabled = !state.username.isSaving,
+                        isError = state.username.error != null,
                         supportingText = {
                             Text(
-                                text = state.usernameError
+                                text = state.username.error
                                     ?: "От 3 до 32 символов"
                             )
                         },
@@ -238,10 +224,10 @@ fun AccountScreen(
             confirmButton = {
                 TextButton(
                     onClick = onUsernameSave,
-                    enabled = !state.isSavingUsername
+                    enabled = !state.username.isSaving
                 ) {
                     Text(
-                        text = if (state.isSavingUsername) {
+                        text = if (state.username.isSaving) {
                             "Сохранение..."
                         } else {
                             "Сохранить"
@@ -252,7 +238,7 @@ fun AccountScreen(
             dismissButton = {
                 TextButton(
                     onClick = onUsernameDismiss,
-                    enabled = !state.isSavingUsername
+                    enabled = !state.username.isSaving
                 ) {
                     Text("Отмена")
                 }
@@ -260,7 +246,7 @@ fun AccountScreen(
         )
     }
 
-    if (state.showEmailDialog) {
+    if (state.email.isEditorOpen) {
         AlertDialog(
             onDismissRequest = onEmailDismiss,
             title = {
@@ -277,7 +263,7 @@ fun AccountScreen(
                     )
 
                     OutlinedTextField(
-                        value = state.emailDraft,
+                        value = state.email.draft,
                         onValueChange = onEmailDraftChange,
                         label = {
                             Text("Новая почта")
@@ -286,11 +272,11 @@ fun AccountScreen(
                             keyboardType = KeyboardType.Email
                         ),
                         singleLine = true,
-                        enabled = !state.isSavingEmail,
-                        isError = state.emailError != null,
+                        enabled = !state.email.isSaving,
+                        isError = state.email.error != null,
                         supportingText = {
                             Text(
-                                text = state.emailError
+                                text = state.email.error
                                     ?: "Например: user@example.com"
                             )
                         },
@@ -301,10 +287,10 @@ fun AccountScreen(
             confirmButton = {
                 TextButton(
                     onClick = onEmailSave,
-                    enabled = !state.isSavingEmail
+                    enabled = !state.email.isSaving
                 ) {
                     Text(
-                        text = if (state.isSavingEmail) {
+                        text = if (state.email.isSaving) {
                             "Сохранение..."
                         } else {
                             "Сохранить"
@@ -315,7 +301,7 @@ fun AccountScreen(
             dismissButton = {
                 TextButton(
                     onClick = onEmailDismiss,
-                    enabled = !state.isSavingEmail
+                    enabled = !state.email.isSaving
                 ) {
                     Text("Отмена")
                 }
@@ -323,7 +309,7 @@ fun AccountScreen(
         )
     }
 
-    if (state.showPhoneDialog) {
+    if (state.phone.isEditorOpen) {
         AlertDialog(
             onDismissRequest = onPhoneDismiss,
             title = {
@@ -340,7 +326,7 @@ fun AccountScreen(
                     )
 
                     OutlinedTextField(
-                        value = state.phoneDraft,
+                        value = state.phone.draft,
                         onValueChange = onPhoneDraftChange,
                         label = {
                             Text("Новый номер")
@@ -352,11 +338,11 @@ fun AccountScreen(
                             keyboardType = KeyboardType.Phone
                         ),
                         singleLine = true,
-                        enabled = !state.isSavingPhone,
-                        isError = state.phoneError != null,
+                        enabled = !state.phone.isSaving,
+                        isError = state.phone.error != null,
                         supportingText = {
                             Text(
-                                text = state.phoneError
+                                text = state.phone.error
                                     ?: "Укажите +, код страны и номер"
                             )
                         },
@@ -367,10 +353,10 @@ fun AccountScreen(
             confirmButton = {
                 TextButton(
                     onClick = onPhoneSave,
-                    enabled = !state.isSavingPhone
+                    enabled = !state.phone.isSaving
                 ) {
                     Text(
-                        text = if (state.isSavingPhone) {
+                        text = if (state.phone.isSaving) {
                             "Сохранение..."
                         } else {
                             "Сохранить"
@@ -381,7 +367,7 @@ fun AccountScreen(
             dismissButton = {
                 TextButton(
                     onClick = onPhoneDismiss,
-                    enabled = !state.isSavingPhone
+                    enabled = !state.phone.isSaving
                 ) {
                     Text("Отмена")
                 }
@@ -492,9 +478,13 @@ private fun AccountScreenPreview() {
     MessengerTheme(dynamicColor = false) {
         AccountScreen(
             state = AccountUIState(
-                username = "user_001",
-                email = "user@example.com",
-                phone = null
+                username = UsernameUiState(
+                    value = "user_001"
+                ),
+                email = EmailUiState(
+                    value = "user@example.com"
+                ),
+                phone = PhoneUiState()
             ),
             onBackClick = {},
             onAction = {},

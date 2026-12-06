@@ -22,18 +22,17 @@ enum class Screen {
 
 @Composable
 fun PrivateChatNavigation(
-    inviteToken: String?
+    inviteToken: String?,
+    chatTitle: String,
+    onChatBackClick: () -> Unit
 ) {
     val startScreen = if (inviteToken != null && inviteToken.take(4) == "call")
         Screen.VoiceScreen
     else Screen.MessageScreen
     var currentScreen by rememberSaveable { mutableStateOf(startScreen) }
 
-    BackHandler {
-        currentScreen = when (currentScreen) {
-            Screen.VoiceScreen -> Screen.MessageScreen
-            Screen.MessageScreen -> Screen.VoiceScreen
-        }
+    BackHandler(enabled = currentScreen == Screen.VoiceScreen) {
+        currentScreen = Screen.MessageScreen
     }
 
     AnimatedContent(
@@ -51,6 +50,8 @@ fun PrivateChatNavigation(
     ) { targetScreen ->
         when (targetScreen) {
             Screen.MessageScreen -> PrivateMessagesScreen(
+                chatTitle = chatTitle,
+                onBackClick = onChatBackClick,
                 onCallClick = { currentScreen = Screen.VoiceScreen },
                 onVideocallClick = { currentScreen = Screen.VoiceScreen }
             )

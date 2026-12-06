@@ -112,7 +112,10 @@ fun MessengerTheme(
                 chatBackground = colorScheme.surfaceContainerHigh,
                 searchField = colorScheme.surfaceContainerHighest,
                 strokeColor = colorScheme.outlineVariant,
-                textColor = colorScheme.onSurface
+                textColor = colorScheme.onSurface,
+                messageBackground = colorScheme.surfaceContainerLow,
+                iconBackground = colorScheme.surfaceContainerHighest,
+                foundMessBackground = colorScheme.secondaryContainer
             )
         } else {
             if (darkTheme) DarkAppColors else LightAppColors

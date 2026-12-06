@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Search
@@ -74,6 +75,8 @@ fun PrivateMessagesScreen(
     onProfileClick: () -> Unit = {},
     onCallClick: () -> Unit = {},
     onVideocallClick: () -> Unit = {},
+    chatTitle: String = "User Nickname",
+    onBackClick: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var isDrafted by remember { mutableStateOf(false) }
@@ -103,17 +106,26 @@ fun PrivateMessagesScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(64.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(onClick = onBackClick) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Назад к списку чатов",
+                            tint = AppTheme.colors.textColor
+                        )
+                    }
                     Text(
-                        text = "User Nickname",
+                        text = chatTitle,
                         color = AppTheme.colors.textColor,
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                            .weight(1f)
+                            .padding(horizontal = 8.dp),
                     )
-                    Spacer(modifier = Modifier.weight(1f))
                     val ctx = LocalContext.current
                     Box(
                         modifier = Modifier

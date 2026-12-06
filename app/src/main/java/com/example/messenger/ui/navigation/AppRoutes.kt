@@ -23,3 +23,6 @@ data object SoundRoute : NavKey
 
 @Serializable
 data object NotificationsRoute : NavKey
+
+@Serializable
+data class PrivateChatRoute(val chatId: Int) : NavKey

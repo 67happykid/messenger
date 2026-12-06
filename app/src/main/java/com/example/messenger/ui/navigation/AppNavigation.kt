@@ -29,7 +29,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.messenger.ui.settings.AccountViewModel
 import androidx.compose.ui.platform.LocalContext
-import com.example.messenger.ui.screens.EmptyScreen
 import com.example.messenger.data.settings.PrivacySettings
 import com.example.messenger.ui.screens.PrivacyScreen
 import com.example.messenger.data.settings.SoundChange
@@ -38,6 +37,7 @@ import com.example.messenger.ui.screens.SoundScreen
 import com.example.messenger.data.settings.NotificationOption
 import com.example.messenger.data.settings.NotificationSettings
 import com.example.messenger.ui.screens.NotificationsScreen
+import com.example.messenger.ui.viewmodel.MainViewModel
 
 @Composable
 fun AppNavigation(
@@ -119,23 +119,38 @@ fun AppNavigation(
         },
 
         entryProvider = entryProvider {
-            entry <MainRoute> {
-                /*MainScreen(
-                    inviteToken = inviteToken,
-                    onSettingsClick = {
-                        if (backStack.lastOrNull() != SettingsRoute) {
-                            backStack.add(SettingsRoute)
-                        }
-                    }
-                )*/
+            entry<MainRoute> {
                 val context = LocalContext.current
 
-                EmptyScreen(
+                val mainViewModel: MainViewModel = viewModel()
+
+                val mainState by mainViewModel.uiState
+                    .collectAsStateWithLifecycle()
+
+                MainScreen(
                     inviteToken = inviteToken,
+                    uiState = mainState,
+                    onSearchQueryChange = mainViewModel::updateSearchQuery,
+                    onOnlyFavoritesChange = mainViewModel::updateOnlyFavorites,
+                    onRetryClick = mainViewModel::loadData,
+
+                    isChannelListEmpty = true,
 
                     onSettingsClick = {
-                        if (backStack.lastOrNull() != SettingsRoute) {
+                        if (backStack.lastOrNull() == MainRoute) {
                             backStack.add(SettingsRoute)
+                        }
+                    },
+
+                    onProfileClick = {
+                        if (backStack.lastOrNull() == MainRoute) {
+                            backStack.add(AccountRoute)
+                        }
+                    },
+
+                    onChatClick = { chatId ->
+                        if (backStack.lastOrNull() == MainRoute) {
+                            backStack.add(PrivateChatRoute(chatId))
                         }
                     },
 
@@ -154,6 +169,14 @@ fun AppNavigation(
                             Toast.LENGTH_SHORT
                         ).show()
                     }
+                )
+            }
+
+            entry<PrivateChatRoute> { route ->
+                PrivateChatNavigation(
+                    inviteToken = null,
+                    chatTitle = "User Name ${route.chatId}",
+                    onChatBackClick = goBack
                 )
             }
 

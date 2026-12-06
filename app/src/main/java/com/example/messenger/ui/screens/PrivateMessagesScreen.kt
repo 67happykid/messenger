@@ -19,58 +19,63 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.messenger.data.repository.ChatMessage
+import com.example.messenger.data.repository.InMemoryMessageRepository
 import com.example.messenger.ui.theme.AppTheme
 import com.example.messenger.ui.viewmodel.PrivateMessagesViewModel
 
-
-data class ChatMessage(
-    val id: String = java.util.UUID.randomUUID().toString(),
-    val text: String,
-    val isFromMe: Boolean = true,
-    val timestamp: Long = System.currentTimeMillis()
-)
+private const val HISTORY_PREFETCH_DISTANCE = 10
+private val privateMessagesFactory by lazy {
+    val now = System.currentTimeMillis()
+    val history = List(60) { index ->
+        ChatMessage(
+            text = "Тестовое сообщение №${index + 1}",
+            isFromMe = index % 2 == 0,
+            timestamp = now - (60L - index) * 60_000L
+        )
+    }
+    PrivateMessagesViewModel.factory(InMemoryMessageRepository(history))
+}
 
 @Composable
 fun PrivateMessagesScreen(
-    viewModel: PrivateMessagesViewModel = viewModel(),
+    viewModel: PrivateMessagesViewModel = viewModel(factory = privateMessagesFactory),
     onSettingsClick: () -> Unit = {},
     onProfileClick: () -> Unit = {},
     onCallClick: () -> Unit = {},
@@ -79,7 +84,22 @@ fun PrivateMessagesScreen(
     onBackClick: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var isDrafted by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(listState, viewModel) {
+        snapshotFlow {
+            val messageCount = state.messages.size
+            val layout = listState.layoutInfo
+            val atOldestMessage = state.hasMoreMessages && !state.isLoadingMessages && !state.loadFailed &&
+                    messageCount > 0 && layout.totalItemsCount == messageCount &&
+                    layout.visibleItemsInfo.any {
+                        messageCount - 1 - it.index <= HISTORY_PREFETCH_DISTANCE
+                    }
+            if (atOldestMessage) messageCount else null
+        }.collect { countAtTop ->
+            if (countAtTop != null) viewModel.loadMoreMessages()
+        }
+    }
 
 
     Box(
@@ -175,7 +195,6 @@ fun PrivateMessagesScreen(
                             modifier = Modifier
                                 .size(16.dp)
                         )
-                        val keyboardController = LocalSoftwareKeyboardController.current
                         BasicTextField(
                             value = state.searchQuery,
                             onValueChange = viewModel::updateSearchQuery,
@@ -183,17 +202,7 @@ fun PrivateMessagesScreen(
                             textStyle = MaterialTheme.typography.bodySmall.copy(
                                 color = AppTheme.colors.textColor,
                             ),
-                            keyboardOptions = KeyboardOptions(
-                                imeAction = ImeAction.Search
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    viewModel.searchMessage()
-                                    keyboardController?.hide()
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth(),
                             decorationBox = { innerTextField ->
                                 Box(contentAlignment = Alignment.CenterStart) {
                                     if (state.searchQuery.isEmpty()) {
@@ -275,17 +284,19 @@ fun PrivateMessagesScreen(
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
+                    state = listState,
+                    reverseLayout = true,
                     contentPadding = PaddingValues(vertical = 12.dp, horizontal = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)
                 ) {
-                    items(state.messages.size) { index ->
+                    items(state.messages.asReversed(), key = { it.id }) { message ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(36.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
-                                    if (state.messages[index].id in state.matchingMessageIds)
+                                    if (message.id in state.matchingMessageIds)
                                         AppTheme.colors.foundMessBackground
                                     else
                                         AppTheme.colors.messageBackground
@@ -294,28 +305,29 @@ fun PrivateMessagesScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            val ind = state.messages[index].text.indexOf(state.searchQuery, ignoreCase = true)
+                            val query = state.submittedSearchQuery
+                            val ind = message.text.indexOf(query, ignoreCase = true)
                             Text(
                                 text = buildAnnotatedString {
-                                    if (ind != -1 && state.messages[index].id in state.matchingMessageIds) {
-                                        append(state.messages[index].text.subSequence(0, ind))
+                                    if (query.isNotEmpty() && ind != -1 && message.id in state.matchingMessageIds) {
+                                        append(message.text.subSequence(0, ind))
                                         withStyle(
                                             SpanStyle(
                                                 background = Color.Yellow,
                                                 color = Color.Black
                                             )
                                         ) {
-                                            append(state.messages[index].text.subSequence(ind, ind + state.searchQuery.length))
+                                            append(message.text.subSequence(ind, ind + query.length))
                                         }
                                         append(
-                                            state.messages[index].text.subSequence(
-                                                ind + state.searchQuery.length,
-                                                state.messages[index].text.length
+                                            message.text.subSequence(
+                                                ind + query.length,
+                                                message.text.length
                                             )
                                         )
                                     }
                                     else
-                                        append(state.messages[index].text)
+                                        append(message.text)
                                 },
                                 color = AppTheme.colors.textColor,
                                 style = MaterialTheme.typography.bodyLarge,
@@ -324,6 +336,20 @@ fun PrivateMessagesScreen(
                             )
                         }
                     }
+                }
+                if (state.loadFailed) {
+                    TextButton(
+                        onClick = viewModel::loadMoreMessages,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    ) {
+                        Text("Повторить загрузку")
+                    }
+                } else if (state.isLoadingMessages) {
+                    Text(
+                        text = "Загрузка сообщений…",
+                        color = AppTheme.colors.textColor,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp)
+                    )
                 }
             }
             Row(
@@ -373,12 +399,12 @@ fun PrivateMessagesScreen(
                         .clip(CircleShape)
                         .background(Color(0xFF9999FF))
                         .clickable {
-                            viewModel.sendMessage()
+                            if (viewModel.sendMessage()) listState.requestScrollToItem(0)
                         }
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Send,
-                        contentDescription = "Settings",
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Отправить сообщение",
                         tint = AppTheme.colors.textColor,
                         modifier = Modifier
                             .padding(horizontal = 6.dp, vertical = 6.dp)

@@ -1,33 +1,55 @@
 package com.example.messenger.ui.state
 
-data class UsernameUiState(
-    val value: String = "",
-    val draft: String = "",
-    val error: String? = null,
-    val isEditorOpen: Boolean = false,
-    val isSaving: Boolean = false
+sealed interface AccountUIState {
+
+    data object Loading : AccountUIState
+
+    data class Error(
+        val message: String
+    ) : AccountUIState
+
+    data class Content(
+        val profile: AccountProfileUiState,
+        val editor: AccountEditorUiState =
+            AccountEditorUiState.Closed
+    ) : AccountUIState
+}
+
+data class AccountProfileUiState(
+    val username: String,
+    val email: String?,
+    val phone: String?
 )
 
-data class EmailUiState(
-    val value: String? = null,
-    val draft: String = "",
-    val error: String? = null,
-    val isEditorOpen: Boolean = false,
-    val isSaving: Boolean = false
-)
+enum class AccountField {
+    USERNAME,
+    EMAIL,
+    PHONE
+}
 
-data class PhoneUiState(
-    val value: String? = null,
-    val draft: String = "",
-    val error: String? = null,
-    val isEditorOpen: Boolean = false,
-    val isSaving: Boolean = false
-)
+sealed interface AccountEditorUiState {
 
-data class AccountUIState(
-    val username: UsernameUiState = UsernameUiState(),
-    val email: EmailUiState = EmailUiState(),
-    val phone: PhoneUiState = PhoneUiState(),
-    val isLoading: Boolean = false,
-    val loadError: String? = null
-)
+    data object Closed : AccountEditorUiState
+
+    data class Editing(
+        val field: AccountField,
+        val draft: String,
+        val status: AccountEditorStatus =
+            AccountEditorStatus.Input
+    ) : AccountEditorUiState
+}
+
+sealed interface AccountEditorStatus {
+
+    data object Input : AccountEditorStatus
+
+    data class Invalid(
+        val message: String
+    ) : AccountEditorStatus
+
+    data object Saving : AccountEditorStatus
+
+    data class SaveError(
+        val message: String
+    ) : AccountEditorStatus
+}

@@ -1,313 +1,359 @@
 package com.example.messenger.ui.settings
 
+import android.util.Patterns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.messenger.data.user.DemoUserRepo
+import com.example.messenger.ui.state.AccountEditorStatus
+import com.example.messenger.ui.state.AccountEditorUiState
+import com.example.messenger.ui.state.AccountField
+import com.example.messenger.ui.state.AccountProfileUiState
 import com.example.messenger.ui.state.AccountUIState
-import com.example.messenger.ui.state.EmailUiState
-import com.example.messenger.ui.state.PhoneUiState
-import com.example.messenger.ui.state.UsernameUiState
 import java.io.IOException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import android.util.Patterns
-import kotlinx.coroutines.Job
 
 class AccountViewModel(
     private val userRepo: DemoUserRepo
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(
-        AccountUIState(
-            isLoading = true
-        )
+    private val _uiState = MutableStateFlow<AccountUIState>(
+        AccountUIState.Loading
     )
 
     val uiState = _uiState.asStateFlow()
 
     private var profileJob: Job? = null
+    private var saveJob: Job? = null
 
     init {
         loadProfile()
     }
 
     fun loadProfile() {
-        profileJob?.cancel()
+        if (saveJob?.isActive == true) return
 
-        _uiState.update {
-            it.copy(
-                isLoading = true,
-                loadError = null
-            )
-        }
+        profileJob?.cancel()
+        _uiState.value = AccountUIState.Loading
 
         profileJob = viewModelScope.launch {
             try {
                 userRepo.profile.collect { profile ->
                     _uiState.update { currentState ->
-                        currentState.copy(
-                            username = currentState.username.copy(
-                                value = profile.username
+                        val currentContent =
+                            currentState as? AccountUIState.Content
+
+                        AccountUIState.Content(
+                            profile = AccountProfileUiState(
+                                username = profile.username,
+                                email = profile.email,
+                                phone = profile.phone
                             ),
-                            email = currentState.email.copy(
-                                value = profile.email
-                            ),
-                            phone = currentState.phone.copy(
-                                value = profile.phone
-                            ),
-                            isLoading = false,
-                            loadError = null
+                            editor = currentContent?.editor
+                                ?: AccountEditorUiState.Closed
                         )
                     }
                 }
             } catch (exception: IOException) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        loadError = "Не удалось загрузить профиль"
-                    )
-                }
+                _uiState.value = AccountUIState.Error(
+                    message = "Не удалось загрузить профиль"
+                )
             }
-        }
-    }
-
-    private fun updateUsername(
-        transform: (UsernameUiState) -> UsernameUiState
-    ) {
-        _uiState.update { state ->
-            state.copy(
-                username = transform(state.username)
-            )
-        }
-    }
-
-    private fun updateEmail(
-        transform: (EmailUiState) -> EmailUiState
-    ) {
-        _uiState.update { state ->
-            state.copy(
-                email = transform(state.email)
-            )
-        }
-    }
-
-    private fun updatePhone(
-        transform: (PhoneUiState) -> PhoneUiState
-    ) {
-        _uiState.update { state ->
-            state.copy(
-                phone = transform(state.phone)
-            )
         }
     }
 
     fun openUsernameEditor() {
-        updateUsername {
-            it.copy(
-                isEditorOpen = true,
-                draft = it.value,
-                error = null
-            )
-        }
+        openEditor(AccountField.USERNAME)
     }
 
     fun changeUsernameDraft(value: String) {
-        updateUsername {
-            if (it.isSaving) it
-            else it.copy(draft = value, error = null)
-        }
+        changeDraft(AccountField.USERNAME, value)
     }
 
     fun dismissUsernameEditor() {
-        updateUsername {
-            if (it.isSaving) it
-            else it.copy(isEditorOpen = false, error = null)
-        }
+        dismissEditor(AccountField.USERNAME)
     }
 
     fun saveUsername() {
-        val field = _uiState.value.username
-
-        if (field.isSaving) return
-
-        val username = field.draft
-
-        if (username.length !in 3..32) {
-            updateUsername {
-                it.copy(error = "Введите от 3 до 32 символов")
-            }
-            return
-        }
-
-        updateUsername {
-            it.copy(isSaving = true, error = null)
-        }
-
-        viewModelScope.launch {
-            try {
-                userRepo.updateUsername(username)
-
-                updateUsername {
-                    it.copy(
-                        value = username,
-                        isEditorOpen = false,
-                        isSaving = false
-                    )
-                }
-            } catch (exception: IOException) {
-                updateUsername {
-                    it.copy(
-                        isSaving = false,
-                        error = "Не удалось сохранить имя. Попробуйте ещё раз"
-                    )
-                }
-            }
-        }
+        saveField(AccountField.USERNAME)
     }
 
     fun openEmailEditor() {
-        updateEmail {
-            it.copy(
-                isEditorOpen = true,
-                draft = it.value.orEmpty(),
-                error = null
-            )
-        }
+        openEditor(AccountField.EMAIL)
     }
 
     fun changeEmailDraft(value: String) {
-        updateEmail {
-            if (it.isSaving) it
-            else it.copy(draft = value, error = null)
-        }
+        changeDraft(AccountField.EMAIL, value)
     }
 
     fun dismissEmailEditor() {
-        updateEmail {
-            if (it.isSaving) it
-            else it.copy(isEditorOpen = false, error = null)
-        }
+        dismissEditor(AccountField.EMAIL)
     }
 
     fun saveEmail() {
-        val field = _uiState.value.email
-
-        if (field.isSaving) return
-
-        val email = field.draft.trim()
-
-        if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-            updateEmail {
-                it.copy(
-                    error = "Введите корректный адрес электронной почты"
-                )
-            }
-            return
-        }
-
-        updateEmail {
-            it.copy(isSaving = true, error = null)
-        }
-
-        viewModelScope.launch {
-            try {
-                userRepo.updateEmail(email)
-
-                updateEmail {
-                    it.copy(
-                        value = email,
-                        isEditorOpen = false,
-                        isSaving = false
-                    )
-                }
-            } catch (exception: IOException) {
-                updateEmail {
-                    it.copy(
-                        isSaving = false,
-                        error = "Не удалось сохранить почту. Попробуйте ещё раз"
-                    )
-                }
-            }
-        }
+        saveField(AccountField.EMAIL)
     }
 
     fun openPhoneEditor() {
-        updatePhone {
-            it.copy(
-                isEditorOpen = true,
-                draft = it.value.orEmpty(),
-                error = null
+        openEditor(AccountField.PHONE)
+    }
+
+    fun changePhoneDraft(value: String) {
+        changeDraft(AccountField.PHONE, value)
+    }
+
+    fun dismissPhoneEditor() {
+        dismissEditor(AccountField.PHONE)
+    }
+
+    fun savePhone() {
+        saveField(AccountField.PHONE)
+    }
+
+    private fun openEditor(field: AccountField) {
+        updateContent { content ->
+            if (content.editor != AccountEditorUiState.Closed) {
+                return@updateContent content
+            }
+
+            val draft = when (field) {
+                AccountField.USERNAME ->
+                    content.profile.username
+
+                AccountField.EMAIL ->
+                    content.profile.email.orEmpty()
+
+                AccountField.PHONE ->
+                    content.profile.phone.orEmpty()
+            }
+
+            content.copy(
+                editor = AccountEditorUiState.Editing(
+                    field = field,
+                    draft = draft
+                )
             )
         }
     }
 
-    fun changePhoneDraft(value: String) {
-        updatePhone {
-            if (it.isSaving) it
-            else it.copy(draft = value, error = null)
+    private fun changeDraft(
+        field: AccountField,
+        value: String
+    ) {
+        updateEditor(field) { editor ->
+            editor.copy(
+                draft = value,
+                status = AccountEditorStatus.Input
+            )
         }
     }
 
-    fun dismissPhoneEditor() {
-        updatePhone {
-            if (it.isSaving) it
-            else it.copy(isEditorOpen = false, error = null)
+    private fun dismissEditor(field: AccountField) {
+        updateEditor(field) {
+            AccountEditorUiState.Closed
         }
     }
 
-    fun savePhone() {
-        val field = _uiState.value.phone
+    private fun saveField(field: AccountField) {
+        val content =
+            _uiState.value as? AccountUIState.Content ?: return
 
-        if (field.isSaving) return
+        val editor =
+            content.editor as? AccountEditorUiState.Editing
+                ?: return
 
-        val phone = field.draft.filterNot { character ->
-            character.isWhitespace() ||
-                    character == '-' ||
-                    character == '(' ||
-                    character == ')'
-        }
+        if (editor.field != field) return
+        if (editor.status == AccountEditorStatus.Saving) return
+        if (saveJob?.isActive == true) return
 
-        val phonePattern = Regex("""\+[1-9][0-9]{6,14}""")
+        val value = normalizeValue(field, editor.draft)
+        val error = validateValue(field, value)
 
-        if (!phonePattern.matches(phone)) {
-            updatePhone {
+        if (error != null) {
+            updateEditor(field) {
                 it.copy(
-                    error = "Введите номер с + и кодом страны: " +
-                            "от 7 до 15 цифр"
+                    status = AccountEditorStatus.Invalid(
+                        message = error
+                    )
                 )
             }
             return
         }
 
-        updatePhone {
-            it.copy(isSaving = true, error = null)
+        updateEditor(field) {
+            it.copy(
+                status = AccountEditorStatus.Saving
+            )
         }
 
-        viewModelScope.launch {
+        saveJob = viewModelScope.launch {
             try {
-                userRepo.updatePhone(phone)
+                when (field) {
+                    AccountField.USERNAME ->
+                        userRepo.updateUsername(value)
 
-                updatePhone {
-                    it.copy(
-                        value = phone,
-                        isEditorOpen = false,
-                        isSaving = false
+                    AccountField.EMAIL ->
+                        userRepo.updateEmail(value)
+
+                    AccountField.PHONE ->
+                        userRepo.updatePhone(value)
+                }
+
+                updateContent { current ->
+                    val currentEditor =
+                        current.editor as? AccountEditorUiState.Editing
+                            ?: return@updateContent current
+
+                    if (
+                        currentEditor.field != field ||
+                        currentEditor.status != AccountEditorStatus.Saving
+                    ) {
+                        return@updateContent current
+                    }
+
+                    val updatedProfile = when (field) {
+                        AccountField.USERNAME ->
+                            current.profile.copy(username = value)
+
+                        AccountField.EMAIL ->
+                            current.profile.copy(email = value)
+
+                        AccountField.PHONE ->
+                            current.profile.copy(phone = value)
+                    }
+
+                    current.copy(
+                        profile = updatedProfile,
+                        editor = AccountEditorUiState.Closed
                     )
                 }
             } catch (exception: IOException) {
-                updatePhone {
-                    it.copy(
-                        isSaving = false,
-                        error = "Не удалось сохранить телефон. " +
-                                "Попробуйте ещё раз"
+                updateContent { current ->
+                    val currentEditor =
+                        current.editor as? AccountEditorUiState.Editing
+                            ?: return@updateContent current
+
+                    if (
+                        currentEditor.field != field ||
+                        currentEditor.status != AccountEditorStatus.Saving
+                    ) {
+                        return@updateContent current
+                    }
+
+                    current.copy(
+                        editor = currentEditor.copy(
+                            status = AccountEditorStatus.SaveError(
+                                message = saveErrorMessage(field)
+                            )
+                        )
                     )
                 }
             }
+        }
+    }
+
+    private fun normalizeValue(
+        field: AccountField,
+        value: String
+    ): String {
+        return when (field) {
+            AccountField.USERNAME -> value
+
+            AccountField.EMAIL -> value.trim()
+
+            AccountField.PHONE -> value.filterNot { character ->
+                character.isWhitespace() ||
+                        character == '-' ||
+                        character == '(' ||
+                        character == ')'
+            }
+        }
+    }
+
+    private fun validateValue(
+        field: AccountField,
+        value: String
+    ): String? {
+        return when (field) {
+            AccountField.USERNAME -> {
+                if (value.length in 3..32) {
+                    null
+                } else {
+                    "Введите от 3 до 32 символов"
+                }
+            }
+
+            AccountField.EMAIL -> {
+                if (Patterns.EMAIL_ADDRESS.matcher(value).matches()) {
+                    null
+                } else {
+                    "Введите корректный адрес электронной почты"
+                }
+            }
+
+            AccountField.PHONE -> {
+                val pattern = Regex("""\+[1-9][0-9]{6,14}""")
+
+                if (pattern.matches(value)) {
+                    null
+                } else {
+                    "Введите номер с + и кодом страны: " +
+                            "от 7 до 15 цифр"
+                }
+            }
+        }
+    }
+
+    private fun saveErrorMessage(field: AccountField): String {
+        return when (field) {
+            AccountField.USERNAME ->
+                "Не удалось сохранить имя. Попробуйте ещё раз"
+
+            AccountField.EMAIL ->
+                "Не удалось сохранить почту. Попробуйте ещё раз"
+
+            AccountField.PHONE ->
+                "Не удалось сохранить телефон. Попробуйте ещё раз"
+        }
+    }
+
+    private fun updateContent(
+        transform: (AccountUIState.Content) -> AccountUIState.Content
+    ) {
+        _uiState.update { state ->
+            if (state is AccountUIState.Content) {
+                transform(state)
+            } else {
+                state
+            }
+        }
+    }
+
+    private fun updateEditor(
+        field: AccountField,
+        transform: (AccountEditorUiState.Editing) -> AccountEditorUiState
+    ) {
+        updateContent { content ->
+            val editor =
+                content.editor as? AccountEditorUiState.Editing
+                    ?: return@updateContent content
+
+            if (
+                editor.field != field ||
+                editor.status == AccountEditorStatus.Saving
+            ) {
+                return@updateContent content
+            }
+
+            content.copy(
+                editor = transform(editor)
+            )
         }
     }
 

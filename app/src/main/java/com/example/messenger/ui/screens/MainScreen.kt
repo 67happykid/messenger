@@ -77,6 +77,10 @@ import com.example.messenger.ui.state.MainContentState
 import com.example.messenger.ui.state.MainUiState
 import com.example.messenger.ui.components.DraggableMainHeader
 import androidx.compose.foundation.layout.imePadding
+import com.example.messenger.domain.ChatSnapshot
+import com.example.messenger.ui.state.MainResult
+import com.example.messenger.ui.state.MainOperationState
+import com.example.messenger.domain.NetworkError
 
 @Composable
 fun MainScreen(
@@ -91,7 +95,9 @@ fun MainScreen(
     uiState: MainUiState = MainUiState(),
     onSearchQueryChange: (String) -> Unit = {},
     onOnlyFavoritesChange: (Boolean) -> Unit = {},
-    onRetryClick: () -> Unit = {}
+    onRetryClick: () -> Unit = {},
+    onLoadMoreClick: () -> Unit = {},
+    onReauthorizeClick: () -> Unit = {}
 ) {
     if (inviteToken != null) {
         //Обрабатываем переход по ссылке-приглашению в друзья
@@ -549,6 +555,12 @@ fun MainScreen(
                                         }
                                     }
 
+                                    MainChatRefreshControls(
+                                        uiState = uiState,
+                                        onRefreshClick = onRetryClick,
+                                        onReauthorizeClick = onReauthorizeClick
+                                    )
+
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -602,9 +614,11 @@ fun MainScreen(
                                                         textAlign = TextAlign.Center
                                                     )
 
-                                                    TextButton(onClick = onRetryClick) {
-                                                        Text("Повторить")
-                                                    }
+                                                    MainChatErrorAction(
+                                                        uiState = uiState,
+                                                        onRetryClick = onRetryClick,
+                                                        onReauthorizeClick = onReauthorizeClick
+                                                    )
                                                 }
                                             }
 
@@ -675,6 +689,11 @@ fun MainScreen(
                                             }
                                         }
                                     }
+
+                                    MainChatPagingControls(
+                                        uiState = uiState,
+                                        onLoadMoreClick = onLoadMoreClick
+                                    )
                                 }
                             }
                         }
@@ -685,17 +704,167 @@ fun MainScreen(
     }
 }
 
+@Composable
+private fun MainChatRefreshControls(
+    uiState: MainUiState,
+    onRefreshClick: () -> Unit,
+    onReauthorizeClick: () -> Unit
+) {
+    val content = uiState.result as? MainResult.Content
+    val operation = content?.operation
+
+    val isBusy =
+        operation == MainOperationState.Refreshing ||
+                operation == MainOperationState.LoadingMore
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (content != null) {
+            if (uiState.error == null) {
+                TextButton(
+                    onClick = onRefreshClick,
+                    enabled = !isBusy &&
+                            uiState.retryWaitSeconds == 0
+                ) {
+                    Text(
+                        text = if (
+                            operation == MainOperationState.Refreshing
+                        ) {
+                            "Обновление..."
+                        } else {
+                            "Обновить"
+                        }
+                    )
+                }
+            } else {
+                Text(
+                    text = uiState.errorMessage.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center
+                )
+
+                MainChatErrorAction(
+                    uiState = uiState,
+                    onRetryClick = onRefreshClick,
+                    onReauthorizeClick = onReauthorizeClick
+                )
+            }
+        }
+
+        if (uiState.retryWaitSeconds > 0) {
+            Text(
+                text = "Повтор через ${uiState.retryWaitSeconds} с",
+                color = AppTheme.colors.textColor,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun MainChatPagingControls(
+    uiState: MainUiState,
+    onLoadMoreClick: () -> Unit
+) {
+    val content = uiState.result as? MainResult.Content
+        ?: return
+
+    if (
+        uiState.error == NetworkError.Unauthorized ||
+        uiState.error is NetworkError.Conflict
+    ) {
+        return
+    }
+
+    if (content.snapshot.nextCursor == null) {
+        return
+    }
+
+    val operation = content.operation
+
+    val isBusy =
+        operation == MainOperationState.Refreshing ||
+                operation == MainOperationState.LoadingMore
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (operation == MainOperationState.LoadingMore) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp)
+            )
+        } else {
+            TextButton(
+                onClick = onLoadMoreClick,
+                enabled = !isBusy && uiState.retryWaitSeconds == 0
+            ) {
+                Text(
+                    text = if (
+                        operation is MainOperationState.LoadMoreError
+                    ) {
+                        "Повторить загрузку"
+                    } else {
+                        "Загрузить ещё"
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainChatErrorAction(
+    uiState: MainUiState,
+    onRetryClick: () -> Unit,
+    onReauthorizeClick: () -> Unit
+) {
+    val error = uiState.error ?: return
+
+    val title = when (error) {
+        NetworkError.Unauthorized ->
+            "Войти в демоаккаунт"
+
+        is NetworkError.Conflict -> {
+            if (error.reloadAllowed) {
+                "Загрузить актуальный список"
+            } else {
+                "Повторить проверку"
+            }
+        }
+
+        else -> "Повторить"
+    }
+
+    TextButton(
+        onClick = {
+            when (error) {
+                NetworkError.Unauthorized ->
+                    onReauthorizeClick()
+
+                else ->
+                    onRetryClick()
+            }
+        },
+        enabled = uiState.retryWaitSeconds == 0
+    ) {
+        Text(title)
+    }
+}
+
 @Preview(
     name = "Главный - светлая",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_NO,
-    widthDp = 360,
-    heightDp = 800
-)
-@Preview(
-    name = "Главный - тёмная",
-    showBackground = true,
-    uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = 360,
     heightDp = 800
 )
@@ -705,19 +874,24 @@ private fun MainScreenPreview() {
         MainScreen(
             inviteToken = null,
             uiState = MainUiState(
-                visibleChats = listOf(
-                    ChatSummary(
-                        id = 1,
-                        title = "Иван",
-                        lastMessage = "Ты на лекции? Го во ВкусВилл"
-                    ),
-                    ChatSummary(
-                        id = 2,
-                        title = "Некит",
-                        lastMessage = "Разбуди пж часов в 9-10"
+                result = MainResult.Content(
+                    snapshot = ChatSnapshot(
+                        items = listOf(
+                            ChatSummary(
+                                id = 1,
+                                title = "Иван",
+                                lastMessage = "Ты на лекции?"
+                            ),
+                            ChatSummary(
+                                id = 2,
+                                title = "Некит",
+                                lastMessage = "Разбуди утром"
+                            )
+                        ),
+                        nextCursor = null,
+                        lastRefreshAtMillis = 0L
                     )
-                ),
-                contentState = MainContentState.CONTENT
+                )
             )
         )
     }

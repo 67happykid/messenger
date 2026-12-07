@@ -40,6 +40,12 @@ class MainActivity : ComponentActivity() {
         DemoUserRepo(applicationContext)
     }
 
+    private val chatRepo by lazy {
+        (application as MessengerApplication)
+            .container
+            .chatRepo
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -98,6 +104,13 @@ class MainActivity : ComponentActivity() {
                     onDynamicColorChange = settingsViewModel::setDynamicColor,
 
                     userRepo = userRepo,
+                    chatRepo = chatRepo,
+                    onChatReauthorize = {
+                        (application as MessengerApplication)
+                            .container
+                            .tokens
+                            .update("demo-token")
+                    },
 
                     privacy = settings.privacy,
                     onShowOnlineStatusChange = settingsViewModel::setShowOnlineStatus,
@@ -125,10 +138,10 @@ class MainActivity : ComponentActivity() {
                         ).show()
                     },
 
-                    onAccountAction = { action ->
+                    onPasswordClick = {
                         Toast.makeText(
                             this@MainActivity,
-                            "${action.title} пока не подключено",
+                            "Изменение пароля пока не подключено",
                             Toast.LENGTH_SHORT
                         ).show()
                     }

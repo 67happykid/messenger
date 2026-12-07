@@ -18,7 +18,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import com.example.messenger.ui.screens.AccountAction
 import com.example.messenger.ui.screens.AccountScreen
 import com.example.messenger.ui.theme.ThemeMod
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -38,18 +37,21 @@ import com.example.messenger.data.settings.NotificationOption
 import com.example.messenger.data.settings.NotificationSettings
 import com.example.messenger.ui.screens.NotificationsScreen
 import com.example.messenger.ui.viewmodel.MainViewModel
+import com.example.messenger.domain.ChatRepo
 
 @Composable
 fun AppNavigation(
     inviteToken: String?,
     onSettingsSectionClick: (SettingsSection) -> Unit,
     onLogoutClick: () -> Unit,
-    onAccountAction: (AccountAction) -> Unit,
+    onPasswordClick: () -> Unit,
     themeMod: ThemeMod,
     onThemeModChange: (ThemeMod) -> Unit,
     dynamicColor: Boolean,
     onDynamicColorChange: (Boolean) -> Unit,
     userRepo: DemoUserRepo,
+    chatRepo: ChatRepo,
+    onChatReauthorize: () -> Unit,
     privacy: PrivacySettings,
     onShowOnlineStatusChange: (Boolean) -> Unit,
     onAllowFriendInvitesChange: (Boolean) -> Unit,
@@ -122,7 +124,9 @@ fun AppNavigation(
             entry<MainRoute> {
                 val context = LocalContext.current
 
-                val mainViewModel: MainViewModel = viewModel()
+                val mainViewModel: MainViewModel = viewModel(
+                    factory = MainViewModel.factory(chatRepo)
+                )
 
                 val mainState by mainViewModel.uiState
                     .collectAsStateWithLifecycle()
@@ -133,6 +137,11 @@ fun AppNavigation(
                     onSearchQueryChange = mainViewModel::updateSearchQuery,
                     onOnlyFavoritesChange = mainViewModel::updateOnlyFavorites,
                     onRetryClick = mainViewModel::loadData,
+                    onLoadMoreClick = mainViewModel::loadNextPage,
+                    onReauthorizeClick = {
+                        onChatReauthorize()
+                        mainViewModel.loadData()
+                    },
 
                     isChannelListEmpty = true,
 
@@ -232,65 +241,42 @@ fun AppNavigation(
                 val accountState by accountViewModel.uiState
                     .collectAsStateWithLifecycle()
 
-                when {
-                    accountState.isLoading -> {
-                        LoadingScreen()
-                    }
+                AccountScreen(
+                    state = accountState,
+                    onBackClick = goBack,
 
-                    accountState.loadError != null -> {
-                        ErrorScreen(
-                            onRetryClick = accountViewModel::loadProfile
-                        )
-                    }
+                    onUsernameClick =
+                        accountViewModel::openUsernameEditor,
+                    onEmailClick =
+                        accountViewModel::openEmailEditor,
+                    onPhoneClick =
+                        accountViewModel::openPhoneEditor,
+                    onPasswordClick = onPasswordClick,
 
-                    else -> {
-                        AccountScreen(
-                            state = accountState,
-                            onBackClick = goBack,
+                    onUsernameDraftChange =
+                        accountViewModel::changeUsernameDraft,
+                    onUsernameSave =
+                        accountViewModel::saveUsername,
+                    onUsernameDismiss =
+                        accountViewModel::dismissUsernameEditor,
 
-                            onAction = { action ->
-                                when (action) {
-                                    AccountAction.CHANGE_USERNAME -> {
-                                        accountViewModel.openUsernameEditor()
-                                    }
+                    onEmailDraftChange =
+                        accountViewModel::changeEmailDraft,
+                    onEmailSave =
+                        accountViewModel::saveEmail,
+                    onEmailDismiss =
+                        accountViewModel::dismissEmailEditor,
 
-                                    AccountAction.CHANGE_EMAIL -> {
-                                        accountViewModel.openEmailEditor()
-                                    }
+                    onPhoneDraftChange =
+                        accountViewModel::changePhoneDraft,
+                    onPhoneSave =
+                        accountViewModel::savePhone,
+                    onPhoneDismiss =
+                        accountViewModel::dismissPhoneEditor,
 
-                                    AccountAction.CHANGE_PHONE -> {
-                                        accountViewModel.openPhoneEditor()
-                                    }
-
-                                    else -> {
-                                        onAccountAction(action)
-                                    }
-                                }
-                            },
-
-                            onUsernameDraftChange =
-                                accountViewModel::changeUsernameDraft,
-                            onUsernameSave =
-                                accountViewModel::saveUsername,
-                            onUsernameDismiss =
-                                accountViewModel::dismissUsernameEditor,
-
-                            onEmailDraftChange =
-                                accountViewModel::changeEmailDraft,
-                            onEmailSave =
-                                accountViewModel::saveEmail,
-                            onEmailDismiss =
-                                accountViewModel::dismissEmailEditor,
-
-                            onPhoneDraftChange =
-                                accountViewModel::changePhoneDraft,
-                            onPhoneSave =
-                                accountViewModel::savePhone,
-                            onPhoneDismiss =
-                                accountViewModel::dismissPhoneEditor
-                        )
-                    }
-                }
+                    onRetryClick =
+                        accountViewModel::loadProfile
+                )
             }
 
             entry<AppearanceRoute> {

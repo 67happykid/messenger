@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.messenger.data.settings.AppSettings
+import com.example.messenger.data.settings.MainHeaderLayout
 import com.example.messenger.data.settings.SettingsRepo
 import com.example.messenger.ui.theme.ThemeMod
 import java.io.IOException
@@ -38,6 +39,10 @@ class AppSettingsViewModel(
                 }
             }
         }
+    }
+
+    fun setMainHeaderLayout(layout: MainHeaderLayout) {
+        saveSettings { settingsRepo.setMainHeaderLayout(layout) }
     }
 
     fun setThemeMod(themeMod: ThemeMod) {

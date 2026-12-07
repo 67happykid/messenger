@@ -1,17 +1,37 @@
 package com.example.messenger.ui.navigation
 
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.unit.dp
+import com.example.messenger.data.settings.MainHeaderLayout
+import com.example.messenger.ui.components.Navbar
+import com.example.messenger.ui.components.MainTab
+import com.example.messenger.ui.theme.AppTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import com.example.messenger.ui.screens.ErrorScreen
 import com.example.messenger.ui.screens.LoadingScreen
 import com.example.messenger.ui.screens.SettingsSection
 import androidx.compose.ui.Modifier
+import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.example.messenger.ui.screens.MainScreen
+import com.example.messenger.ui.server.ServerAction
+import com.example.messenger.ui.server.ServerViewModel
 import com.example.messenger.ui.screens.SettingsScreen
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -42,6 +62,8 @@ import com.example.messenger.ui.viewmodel.MainViewModel
 @Composable
 fun AppNavigation(
     inviteToken: String?,
+    headerLayout: MainHeaderLayout,
+    onHeaderLayoutChange: (MainHeaderLayout) -> Unit,
     onSettingsSectionClick: (SettingsSection) -> Unit,
     onLogoutClick: () -> Unit,
     onAccountAction: (AccountAction) -> Unit,
@@ -59,274 +81,347 @@ fun AppNavigation(
     onNotificationOptionChange: (NotificationOption, Boolean) -> Unit
 ) {
     val backStack = rememberNavBackStack(MainRoute)
+    val serverViewModel: ServerViewModel = viewModel()
+    val serverState by serverViewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(serverState.notice) {
+        val notice = serverState.notice ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(notice)
+        serverViewModel.onAction(ServerAction.NoticeShown)
+    }
 
     val goBack: () -> Unit = {
-        if (backStack.size > 1){
+        if (backStack.size > 1) {
             backStack.removeAt(backStack.lastIndex)
+            val serverRoute = backStack.lastOrNull() as? ServerRoute
+            if (serverRoute != null &&
+                serverViewModel.uiState.value.servers.none { it.id == serverRoute.serverId }
+            ) {
+                backStack.removeAt(backStack.lastIndex)
+            }
         }
     }
 
-    NavDisplay(
-        modifier = Modifier
-            .fillMaxSize(),
-        backStack = backStack,
-        onBack = goBack,
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator()
-        ),
+    fun selectTab(tab: MainTab) {
+        val route: NavKey = when (tab) {
+            MainTab.HOME -> MainRoute
+            MainTab.SETTINGS -> SettingsRoute
+            MainTab.ACCOUNT -> AccountRoute
+        }
+        val targetSize = if (route == MainRoute) 1 else 2
+        if (backStack.size == targetSize && backStack.lastOrNull() == route) return
 
-        transitionSpec = {
-            slideInHorizontally(
-                initialOffsetX = { width -> width },
-                animationSpec = tween(
-                    durationMillis = 350,
-                    easing = FastOutSlowInEasing
-                )
-            ) togetherWith slideOutHorizontally(
-                targetOffsetX = { width -> -width / 4 },
-                animationSpec = tween(
-                    durationMillis = 350,
-                    easing = FastOutSlowInEasing
-                )
-            )
-        },
+        Snapshot.withMutableSnapshot {
+            while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+            if (route != MainRoute) backStack.add(route)
+        }
+    }
 
-        popTransitionSpec = {
-            slideInHorizontally(
-                initialOffsetX = { width -> -width / 4 },
-                animationSpec = tween(
-                    durationMillis = 350,
-                    easing = FastOutSlowInEasing
-                )
-            ) togetherWith slideOutHorizontally(
-                targetOffsetX = { width -> width },
-                animationSpec = tween(
-                    durationMillis = 350,
-                    easing = FastOutSlowInEasing
-                )
-            )
-        },
+    val selectedTab = when (backStack.getOrNull(1)) {
+        SettingsRoute -> MainTab.SETTINGS
+        AccountRoute -> MainTab.ACCOUNT
+        else -> MainTab.HOME
+    }
 
-        predictivePopTransitionSpec = { _ ->
-            slideInHorizontally(
-                initialOffsetX = { width -> -width / 4 },
-                animationSpec = tween(durationMillis = 350)
-            ) togetherWith slideOutHorizontally(
-                targetOffsetX = { width -> width },
-                animationSpec = tween(durationMillis = 350)
-            )
-        },
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            NavDisplay(
+                modifier = Modifier.fillMaxSize(),
+                backStack = backStack,
+                onBack = goBack,
+                entryDecorators = listOf(
+                    rememberSaveableStateHolderNavEntryDecorator(),
+                    rememberViewModelStoreNavEntryDecorator()
+                ),
 
-        entryProvider = entryProvider {
-            entry<MainRoute> {
-                val context = LocalContext.current
-
-                val mainViewModel: MainViewModel = viewModel()
-
-                val mainState by mainViewModel.uiState
-                    .collectAsStateWithLifecycle()
-
-                MainScreen(
-                    inviteToken = inviteToken,
-                    uiState = mainState,
-                    onSearchQueryChange = mainViewModel::updateSearchQuery,
-                    onOnlyFavoritesChange = mainViewModel::updateOnlyFavorites,
-                    onRetryClick = mainViewModel::loadData,
-
-                    isChannelListEmpty = true,
-
-                    onSettingsClick = {
-                        if (backStack.lastOrNull() == MainRoute) {
-                            backStack.add(SettingsRoute)
-                        }
-                    },
-
-                    onProfileClick = {
-                        if (backStack.lastOrNull() == MainRoute) {
-                            backStack.add(AccountRoute)
-                        }
-                    },
-
-                    onChatClick = { chatId ->
-                        if (backStack.lastOrNull() == MainRoute) {
-                            backStack.add(PrivateChatRoute(chatId))
-                        }
-                    },
-
-                    onCreateChatClick = {
-                        Toast.makeText(
-                            context,
-                            "Создание чата пока не подключено",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-
-                    onCreateChannelClick = {
-                        Toast.makeText(
-                            context,
-                            "Создание канала пока не подключено",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                )
-            }
-
-            entry<PrivateChatRoute> { route ->
-                PrivateChatNavigation(
-                    inviteToken = null,
-                    chatTitle = "User Name ${route.chatId}",
-                    onChatBackClick = goBack
-                )
-            }
-
-            entry<SettingsRoute> {
-                SettingsScreen(
-                    onBackClick = goBack,
-                    onSectionClick = { section ->
-                        when (section) {
-                            SettingsSection.ACCOUNT -> {
-                                if (backStack.lastOrNull() != AccountRoute) {
-                                    backStack.add(AccountRoute)
-                                }
-                            }
-
-                            SettingsSection.APPEARANCE -> {
-                                if (backStack.lastOrNull() != AppearanceRoute) {
-                                    backStack.add(AppearanceRoute)
-                                }
-                            }
-
-                            SettingsSection.PRIVACY -> {
-                                if (backStack.lastOrNull() != PrivacyRoute) {
-                                    backStack.add(PrivacyRoute)
-                                }
-                            }
-
-                            SettingsSection.SOUND -> {
-                                if (backStack.lastOrNull() != SoundRoute) {
-                                    backStack.add(SoundRoute)
-                                }
-                            }
-
-                            SettingsSection.NOTIFICATIONS -> {
-                                if (backStack.lastOrNull() != NotificationsRoute) {
-                                    backStack.add(NotificationsRoute)
-                                }
-                            }
-
-                            else -> {
-                                onSettingsSectionClick(section)
-                            }
-                        }
-                    },
-                    onLogoutClick = onLogoutClick
-                )
-            }
-
-            entry<AccountRoute> {
-                val accountViewModel: AccountViewModel = viewModel(
-                    factory = AccountViewModel.factory(userRepo)
-                )
-
-                val accountState by accountViewModel.uiState
-                    .collectAsStateWithLifecycle()
-
-                when {
-                    accountState.isLoading -> {
-                        LoadingScreen()
-                    }
-
-                    accountState.loadError != null -> {
-                        ErrorScreen(
-                            onRetryClick = accountViewModel::loadProfile
+                transitionSpec = {
+                    slideInHorizontally(
+                        initialOffsetX = { width -> width },
+                        animationSpec = tween(
+                            durationMillis = 350,
+                            easing = FastOutSlowInEasing
                         )
-                    }
+                    ) togetherWith slideOutHorizontally(
+                        targetOffsetX = { width -> -width / 4 },
+                        animationSpec = tween(
+                            durationMillis = 350,
+                            easing = FastOutSlowInEasing
+                        )
+                    )
+                },
 
-                    else -> {
-                        AccountScreen(
-                            state = accountState,
-                            onBackClick = goBack,
+                popTransitionSpec = {
+                    slideInHorizontally(
+                        initialOffsetX = { width -> -width / 4 },
+                        animationSpec = tween(
+                            durationMillis = 350,
+                            easing = FastOutSlowInEasing
+                        )
+                    ) togetherWith slideOutHorizontally(
+                        targetOffsetX = { width -> width },
+                        animationSpec = tween(
+                            durationMillis = 350,
+                            easing = FastOutSlowInEasing
+                        )
+                    )
+                },
 
-                            onAction = { action ->
-                                when (action) {
-                                    AccountAction.CHANGE_USERNAME -> {
-                                        accountViewModel.openUsernameEditor()
-                                    }
+                predictivePopTransitionSpec = { _ ->
+                    slideInHorizontally(
+                        initialOffsetX = { width -> -width / 4 },
+                        animationSpec = tween(durationMillis = 350)
+                    ) togetherWith slideOutHorizontally(
+                        targetOffsetX = { width -> width },
+                        animationSpec = tween(durationMillis = 350)
+                    )
+                },
 
-                                    AccountAction.CHANGE_EMAIL -> {
-                                        accountViewModel.openEmailEditor()
-                                    }
+                entryProvider = entryProvider {
+                    entry<MainRoute> {
+                        val context = LocalContext.current
 
-                                    AccountAction.CHANGE_PHONE -> {
-                                        accountViewModel.openPhoneEditor()
-                                    }
+                        val mainViewModel: MainViewModel = viewModel()
 
-                                    else -> {
-                                        onAccountAction(action)
+                        val mainState by mainViewModel.uiState
+                            .collectAsStateWithLifecycle()
+
+                        MainScreen(
+                            inviteToken = inviteToken,
+                            uiState = mainState,
+                            onSearchQueryChange = mainViewModel::updateSearchQuery,
+                            onOnlyFavoritesChange = mainViewModel::updateOnlyFavorites,
+                            onRetryClick = mainViewModel::loadData,
+
+                            onServerClick = {
+                                if (backStack.lastOrNull() == MainRoute) {
+                                    val demoServer = serverViewModel.uiState.value.servers.firstOrNull()
+                                    if (demoServer != null) {
+                                        serverViewModel.onAction(ServerAction.SelectServer(demoServer.id))
+                                        backStack.add(ServerRoute(demoServer.id))
                                     }
                                 }
                             },
 
-                            onUsernameDraftChange =
-                                accountViewModel::changeUsernameDraft,
-                            onUsernameSave =
-                                accountViewModel::saveUsername,
-                            onUsernameDismiss =
-                                accountViewModel::dismissUsernameEditor,
+                            headerLayout = headerLayout,
+                            onHeaderLayoutChange = onHeaderLayoutChange,
+                            onSettingsClick = { selectTab(MainTab.SETTINGS) },
+                            onProfileClick = { selectTab(MainTab.ACCOUNT) },
 
-                            onEmailDraftChange =
-                                accountViewModel::changeEmailDraft,
-                            onEmailSave =
-                                accountViewModel::saveEmail,
-                            onEmailDismiss =
-                                accountViewModel::dismissEmailEditor,
+                            onChatClick = { chatId ->
+                                if (backStack.lastOrNull() == MainRoute) {
+                                    backStack.add(PrivateChatRoute(chatId))
+                                }
+                            },
 
-                            onPhoneDraftChange =
-                                accountViewModel::changePhoneDraft,
-                            onPhoneSave =
-                                accountViewModel::savePhone,
-                            onPhoneDismiss =
-                                accountViewModel::dismissPhoneEditor
+                            onCreateChatClick = {
+                                Toast.makeText(
+                                    context,
+                                    "Создание чата пока не подключено",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+
+                            onCreateChannelClick = {
+                                Toast.makeText(
+                                    context,
+                                    "Создание канала пока не подключено",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                    }
+
+                    serverEntries(
+                        viewModel = serverViewModel,
+                        onSelectServer = { currentId, selectedId ->
+                            if (currentId != selectedId && backStack.lastOrNull() == ServerRoute(currentId)) {
+                                serverViewModel.onAction(ServerAction.SelectServer(selectedId))
+                                backStack[backStack.lastIndex] = ServerRoute(selectedId)
+                            }
+                        },
+                        onOpenSettings = { serverId ->
+                            if (backStack.lastOrNull() == ServerRoute(serverId)) {
+                                backStack.add(ServerSettingsRoute(serverId))
+                            }
+                        },
+                        onMissingServer = { serverId ->
+                            if (backStack.lastOrNull() == ServerRoute(serverId)) goBack()
+                        },
+                        onBack = goBack,
+                        onProfileClick = { selectTab(MainTab.ACCOUNT) }
+                    )
+
+                    entry<PrivateChatRoute> { route ->
+                        PrivateChatNavigation(
+                            inviteToken = null,
+                            chatTitle = "User Name ${route.chatId}",
+                            onChatBackClick = goBack
+                        )
+                    }
+
+                    entry<SettingsRoute> {
+                        SettingsScreen(
+                            onBackClick = goBack,
+                            onSectionClick = { section ->
+                                when (section) {
+                                    SettingsSection.ACCOUNT -> {
+                                        if (backStack.lastOrNull() != AccountRoute) {
+                                            backStack.add(AccountRoute)
+                                        }
+                                    }
+
+                                    SettingsSection.APPEARANCE -> {
+                                        if (backStack.lastOrNull() != AppearanceRoute) {
+                                            backStack.add(AppearanceRoute)
+                                        }
+                                    }
+
+                                    SettingsSection.PRIVACY -> {
+                                        if (backStack.lastOrNull() != PrivacyRoute) {
+                                            backStack.add(PrivacyRoute)
+                                        }
+                                    }
+
+                                    SettingsSection.SOUND -> {
+                                        if (backStack.lastOrNull() != SoundRoute) {
+                                            backStack.add(SoundRoute)
+                                        }
+                                    }
+
+                                    SettingsSection.NOTIFICATIONS -> {
+                                        if (backStack.lastOrNull() != NotificationsRoute) {
+                                            backStack.add(NotificationsRoute)
+                                        }
+                                    }
+
+                                    else -> {
+                                        onSettingsSectionClick(section)
+                                    }
+                                }
+                            },
+                            onLogoutClick = onLogoutClick
+                        )
+                    }
+
+                    entry<AccountRoute> {
+                        val accountViewModel: AccountViewModel = viewModel(
+                            factory = AccountViewModel.factory(userRepo)
+                        )
+
+                        val accountState by accountViewModel.uiState
+                            .collectAsStateWithLifecycle()
+
+                        when {
+                            accountState.isLoading -> {
+                                LoadingScreen()
+                            }
+
+                            accountState.loadError != null -> {
+                                ErrorScreen(
+                                    onRetryClick = accountViewModel::loadProfile
+                                )
+                            }
+
+                            else -> {
+                                AccountScreen(
+                                    state = accountState,
+                                    onBackClick = goBack,
+
+                                    onAction = { action ->
+                                        when (action) {
+                                            AccountAction.CHANGE_USERNAME -> {
+                                                accountViewModel.openUsernameEditor()
+                                            }
+
+                                            AccountAction.CHANGE_EMAIL -> {
+                                                accountViewModel.openEmailEditor()
+                                            }
+
+                                            AccountAction.CHANGE_PHONE -> {
+                                                accountViewModel.openPhoneEditor()
+                                            }
+
+                                            else -> {
+                                                onAccountAction(action)
+                                            }
+                                        }
+                                    },
+
+                                    onUsernameDraftChange =
+                                        accountViewModel::changeUsernameDraft,
+                                    onUsernameSave =
+                                        accountViewModel::saveUsername,
+                                    onUsernameDismiss =
+                                        accountViewModel::dismissUsernameEditor,
+
+                                    onEmailDraftChange =
+                                        accountViewModel::changeEmailDraft,
+                                    onEmailSave =
+                                        accountViewModel::saveEmail,
+                                    onEmailDismiss =
+                                        accountViewModel::dismissEmailEditor,
+
+                                    onPhoneDraftChange =
+                                        accountViewModel::changePhoneDraft,
+                                    onPhoneSave =
+                                        accountViewModel::savePhone,
+                                    onPhoneDismiss =
+                                        accountViewModel::dismissPhoneEditor
+                                )
+                            }
+                        }
+                    }
+
+                    entry<AppearanceRoute> {
+                        AppearanceScreen(
+                            themeMod = themeMod,
+                            dynamicColor = dynamicColor,
+                            onThemeModChange = onThemeModChange,
+                            onDynamicColorChange = onDynamicColorChange,
+                            onBackClick = goBack
+                        )
+                    }
+
+                    entry<PrivacyRoute> {
+                        PrivacyScreen(
+                            settings = privacy,
+                            onShowOnlineStatusChange = onShowOnlineStatusChange,
+                            onAllowFriendInvitesChange = onAllowFriendInvitesChange,
+                            onBackClick = goBack
+                        )
+                    }
+
+                    entry<SoundRoute> {
+                        SoundScreen(
+                            settings = sound,
+                            onSoundChange = onSoundChange,
+                            onBackClick = goBack
+                        )
+                    }
+
+                    entry<NotificationsRoute> {
+                        NotificationsScreen(
+                            settings = notifications,
+                            onOptionChange = onNotificationOptionChange,
+                            onBackClick = goBack
                         )
                     }
                 }
-            }
-
-            entry<AppearanceRoute> {
-                AppearanceScreen(
-                    themeMod = themeMod,
-                    dynamicColor = dynamicColor,
-                    onThemeModChange = onThemeModChange,
-                    onDynamicColorChange = onDynamicColorChange,
-                    onBackClick = goBack
-                )
-            }
-
-            entry<PrivacyRoute> {
-                PrivacyScreen(
-                    settings = privacy,
-                    onShowOnlineStatusChange = onShowOnlineStatusChange,
-                    onAllowFriendInvitesChange = onAllowFriendInvitesChange,
-                    onBackClick = goBack
-                )
-            }
-
-            entry<SoundRoute> {
-                SoundScreen(
-                    settings = sound,
-                    onSoundChange = onSoundChange,
-                    onBackClick = goBack
-                )
-            }
-
-            entry<NotificationsRoute> {
-                NotificationsScreen(
-                    settings = notifications,
-                    onOptionChange = onNotificationOptionChange,
-                    onBackClick = goBack
-                )
-            }
+            )
+            SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
         }
-    )
+
+        if (backStack.lastOrNull() != MainRoute) {
+            Navbar(
+                selectedTab = selectedTab,
+                onTabClick = ::selectTab,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppTheme.colors.layoutBackground)
+                    .navigationBarsPadding()
+                    .height(56.dp)
+            )
+        }
+    }
 }

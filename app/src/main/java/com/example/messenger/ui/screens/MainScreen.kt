@@ -1,13 +1,9 @@
 package com.example.messenger.ui.screens
 
-import android.content.Intent
 import android.content.res.Configuration
-import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
-import com.example.messenger.util.rememberNetworkStatus
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -21,7 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,26 +24,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -56,18 +40,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import com.example.messenger.R
 import com.example.messenger.ui.theme.AppTheme
 import com.example.messenger.ui.theme.MessengerTheme
 import com.example.messenger.ui.theme.chatBackground
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,7 +54,10 @@ import androidx.compose.ui.text.style.TextAlign
 import com.example.messenger.domain.ChatSummary
 import com.example.messenger.ui.state.MainContentState
 import com.example.messenger.ui.state.MainUiState
+import com.example.messenger.data.settings.MainHeaderLayout
 import com.example.messenger.ui.components.DraggableMainHeader
+import com.example.messenger.ui.components.Navbar
+import com.example.messenger.ui.components.MainTab
 import androidx.compose.foundation.layout.imePadding
 
 @Composable
@@ -91,7 +73,10 @@ fun MainScreen(
     uiState: MainUiState = MainUiState(),
     onSearchQueryChange: (String) -> Unit = {},
     onOnlyFavoritesChange: (Boolean) -> Unit = {},
-    onRetryClick: () -> Unit = {}
+    onRetryClick: () -> Unit = {},
+    headerLayout: MainHeaderLayout = MainHeaderLayout(),
+    onHeaderLayoutChange: ((MainHeaderLayout) -> Unit)? = null,
+    onServerClick: () -> Unit = {}
 ) {
     if (inviteToken != null) {
         //Обрабатываем переход по ссылке-приглашению в друзья
@@ -99,16 +84,6 @@ fun MainScreen(
 
     //Состояние, расширена ли область серверов (по умолчанию false)
     var isServersExpanded by rememberSaveable { mutableStateOf(false) }
-
-    //Состояние, открыта ли область друзей
-    var isFriendsOpen by rememberSaveable { mutableStateOf(false) }
-
-    //Статус подключения к интернету
-    val isConnected = if (LocalInspectionMode.current) {
-        true
-    } else {
-        rememberNetworkStatus()
-    }
 
     //Задний фон
     Box(
@@ -174,211 +149,20 @@ fun MainScreen(
                 }
             },
             actionsContent = {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    //Кнопка друзей
-                    Box {
-                        IconButton(
-                            onClick = { isFriendsOpen = true },
-                            modifier = Modifier
-                                .size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.People,
-                                contentDescription = "Friends",
-                                tint = AppTheme.colors.textColor,
-                                modifier = Modifier
-                                    .size(24.dp)
-                            )
+                Navbar(
+                    selectedTab = MainTab.HOME,
+                    onTabClick = { tab ->
+                        when (tab) {
+                            MainTab.HOME -> Unit
+                            MainTab.SETTINGS -> onSettingsClick()
+                            MainTab.ACCOUNT -> onProfileClick()
                         }
-
-                        //Выпадающее окно
-                        DropdownMenu(
-                            expanded = isFriendsOpen,
-                            onDismissRequest = { isFriendsOpen = false },
-                            modifier = Modifier
-                                .width(280.dp)
-                                .shadow(30.dp)
-                                .background(AppTheme.colors.layoutBackground)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Friends",
-                                    color = AppTheme.colors.textColor,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-
-                                //Прокручиваемый список друзей
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(260.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    repeat(12) { index ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(46.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(
-                                                    MaterialTheme.colorScheme.chatBackground
-                                                )
-                                                .padding(horizontal = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(32.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF5865F2)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = "F${index + 1}",
-                                                    color = AppTheme.colors.textColor,
-                                                    style = MaterialTheme.typography.titleMedium
-                                                )
-                                            }
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.Center
-                                            ) {
-                                                Text(
-                                                    text = "Friend Name ${index + 1}",
-                                                    color = AppTheme.colors.textColor,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = if (index % 2 == 0) {
-                                                        "В сети"
-                                                    } else {
-                                                        "Был недавно"
-                                                    },
-                                                    color = if (index % 2 == 0) {
-                                                        Color(0xFF57F287)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface.copy(
-                                                            alpha = 0.5f
-                                                        )
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(2.dp))
-
-                                //Кнопка добавления друзей
-                                val context = LocalContext.current
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(42.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFF5865F2))
-                                        .clickable {
-                                            isFriendsOpen = false
-                                            val inviteLink =
-                                                "messenger://messenger.app/invite?token=${System.currentTimeMillis()}&expires=1h"
-                                            val sendIntent = Intent().apply {
-                                                action = Intent.ACTION_SEND
-                                                putExtra(
-                                                    Intent.EXTRA_TEXT,
-                                                    "Привет! Добавь меня в друзья. Ссылка действительна 1 час:\n$inviteLink"
-                                                )
-                                                type = "text/plain"
-                                            }
-                                            val shareIntent = Intent.createChooser(
-                                                sendIntent,
-                                                "Пригласить друга через"
-                                            )
-                                            context.startActivity(shareIntent)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PersonAdd,
-                                            contentDescription = "Add Friend",
-                                            tint = AppTheme.colors.textColor,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.add_friend),
-                                            color = AppTheme.colors.textColor,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    //Иконка сети
-                    /*IconButton(
-                        onClick = { isConnected = !isConnected},
-                        modifier = Modifier
-                            .size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isConnected) Icons.Default.Wifi
-                                else Icons.Default.WifiOff,
-                            contentDescription = "Network Status",
-                            tint = if (isConnected) DarkThemeTextColor
-                                else LayoutBackground,
-                            modifier = Modifier
-                                .size(16.dp)
-                        )
-                    }*/
-
-                    //Кнопка настроек
-                    IconButton(
-                        onClick = onSettingsClick,
-                        modifier = Modifier
-                            .size(36.dp)
-                    ) {
-                        //Иконка настроек
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = AppTheme.colors.textColor,
-                            modifier = Modifier
-                                .size(24.dp)
-                        )
-                    }
-
-                    //Кнопка профиля
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFFFFFFF))
-                            .clickable (
-                                onClick = onProfileClick
-                            )
-                    )
-                }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
             },
+            savedLayout = headerLayout,
+            onLayoutChange = onHeaderLayoutChange,
             mainContent = {
                 //Область панелей с фиксированием свайпа пальцем
                 BoxWithConstraints(
@@ -451,6 +235,7 @@ fun MainScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(52.dp)
+                                                .clickable(onClick = onServerClick)
                                                 .clip(RoundedCornerShape(16.dp))
                                                 .background(
                                                     MaterialTheme.colorScheme.chatBackground

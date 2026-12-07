@@ -90,6 +90,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 AppNavigation(
                     inviteToken = inviteToken,
+                    headerLayout = settings.mainHeaderLayout,
+                    onHeaderLayoutChange = settingsViewModel::setMainHeaderLayout,
 
                     themeMod = settings.themeMod,
                     onThemeModChange = settingsViewModel::setThemeMod,

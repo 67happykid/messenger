@@ -1,18 +1,11 @@
 package com.example.messenger.ui.navigation
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.runtime.entryProvider
-import androidx.navigation3.runtime.rememberNavBackStack
-import androidx.navigation3.ui.NavDisplay
+import com.example.messenger.ui.screens.LoadingScreen
 import com.example.messenger.ui.screens.ServerScreen
 import com.example.messenger.ui.screens.ServerSettingsScreen
 import com.example.messenger.ui.server.ServerAction
@@ -20,60 +13,55 @@ import com.example.messenger.ui.server.ServerViewModel
 import kotlinx.serialization.Serializable
 
 @Serializable
-data object ServersRoute : NavKey
+data class ServerRoute(val serverId: Int) : NavKey
 
 @Serializable
 data class ServerSettingsRoute(val serverId: Int) : NavKey
 
-@Composable
-fun ServerNavigation(onProfileClick: () -> Unit = {}) {
-    val viewModel: ServerViewModel = viewModel()
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val backStack = rememberNavBackStack(ServersRoute)
-    val snackbarHostState = remember { SnackbarHostState() }
+internal fun EntryProviderScope<NavKey>.serverEntries(
+    viewModel: ServerViewModel,
+    onSelectServer: (currentId: Int, selectedId: Int) -> Unit,
+    onOpenSettings: (Int) -> Unit,
+    onMissingServer: (Int) -> Unit,
+    onBack: () -> Unit,
+    onProfileClick: () -> Unit
+) {
+    entry<ServerRoute> { route ->
+        val state by viewModel.uiState.collectAsStateWithLifecycle()
+        val serverExists = state.servers.any { it.id == route.serverId }
 
-    fun goBack() {
-        if (backStack.size > 1) {
-            backStack.removeLastOrNull()
+        LaunchedEffect(route.serverId, serverExists) {
+            if (!serverExists) {
+                onMissingServer(route.serverId)
+            } else if (viewModel.uiState.value.selectedServerId != route.serverId) {
+                viewModel.onAction(ServerAction.SelectServer(route.serverId))
+            }
+        }
+
+        if (serverExists && state.selectedServerId == route.serverId) {
+            ServerScreen(
+                state = state,
+                onAction = { action ->
+                    if (action is ServerAction.SelectServer) {
+                        onSelectServer(route.serverId, action.id)
+                    } else {
+                        viewModel.onAction(action)
+                    }
+                },
+                onSettingsClick = onOpenSettings,
+                onProfileClick = onProfileClick
+            )
+        } else {
+            LoadingScreen()
         }
     }
 
-    LaunchedEffect(state.notice) {
-        val message = state.notice ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
-        viewModel.onAction(ServerAction.NoticeShown)
-    }
-
-    Box {
-        NavDisplay(
-            backStack = backStack,
-            onBack = ::goBack,
-            entryProvider = entryProvider {
-                entry<ServersRoute> {
-                    ServerScreen(
-                        state = state,
-                        onAction = viewModel::onAction,
-                        onSettingsClick = { serverId ->
-                            backStack.add(ServerSettingsRoute(serverId))
-                        },
-                        onProfileClick = onProfileClick
-                    )
-                }
-
-                entry<ServerSettingsRoute> { route ->
-                    val server = state.servers.firstOrNull {
-                        it.id == route.serverId
-                    }
-
-                    ServerSettingsScreen(
-                        server = server,
-                        onAction = viewModel::onAction,
-                        onBack = ::goBack
-                    )
-                }
-            }
+    entry<ServerSettingsRoute> { route ->
+        val state by viewModel.uiState.collectAsStateWithLifecycle()
+        ServerSettingsScreen(
+            server = state.servers.firstOrNull { it.id == route.serverId },
+            onAction = viewModel::onAction,
+            onBack = onBack
         )
-
-        SnackbarHost(hostState = snackbarHostState)
     }
 }

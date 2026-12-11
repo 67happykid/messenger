@@ -41,7 +41,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import com.example.messenger.ui.screens.AccountAction
 import com.example.messenger.ui.screens.AccountScreen
 import com.example.messenger.ui.theme.ThemeMod
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -61,6 +60,7 @@ import com.example.messenger.data.settings.NotificationOption
 import com.example.messenger.data.settings.NotificationSettings
 import com.example.messenger.ui.screens.NotificationsScreen
 import com.example.messenger.ui.viewmodel.MainViewModel
+import com.example.messenger.domain.ChatRepo
 
 @Composable
 fun AppNavigation(
@@ -69,12 +69,14 @@ fun AppNavigation(
     onHeaderLayoutChange: (MainHeaderLayout) -> Unit,
     onSettingsSectionClick: (SettingsSection) -> Unit,
     onLogoutClick: () -> Unit,
-    onAccountAction: (AccountAction) -> Unit,
+    onPasswordClick: () -> Unit,
     themeMod: ThemeMod,
     onThemeModChange: (ThemeMod) -> Unit,
     dynamicColor: Boolean,
     onDynamicColorChange: (Boolean) -> Unit,
     userRepo: DemoUserRepo,
+    chatRepo: ChatRepo,
+    onChatReauthorize: () -> Unit,
     privacy: PrivacySettings,
     onShowOnlineStatusChange: (Boolean) -> Unit,
     onAllowFriendInvitesChange: (Boolean) -> Unit,

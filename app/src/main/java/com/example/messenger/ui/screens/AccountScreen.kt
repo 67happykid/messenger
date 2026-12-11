@@ -1,8 +1,8 @@
 package com.example.messenger.ui.screens
 
 import android.content.res.Configuration
-import android.util.Patterns
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,29 +32,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.core.content.pm.ShortcutInfoCompat
-import com.example.messenger.ui.theme.MessengerTheme
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.example.messenger.ui.state.AccountEditorStatus
+import com.example.messenger.ui.state.AccountEditorUiState
+import com.example.messenger.ui.state.AccountField
+import com.example.messenger.ui.state.AccountProfileUiState
 import com.example.messenger.ui.state.AccountUIState
-import com.example.messenger.ui.state.UsernameUiState
-import com.example.messenger.ui.state.EmailUiState
-import com.example.messenger.ui.state.PhoneUiState
-
-
-
-enum class AccountAction(val title: String) {
-    CHANGE_USERNAME("Изменение имени пользователя"),
-    CHANGE_EMAIL("Изменение электронной почты"),
-    CHANGE_PHONE("Изменение телефона"),
-    CHANGE_PASSWORD("Изменение пароля")
-}
+import com.example.messenger.ui.theme.MessengerTheme
 
 private object AccountDimensions {
     val screenPadding = 16.dp
@@ -69,22 +60,25 @@ private object AccountDimensions {
 @Composable
 fun AccountScreen(
     state: AccountUIState,
-    onBackClick: () -> Unit,
-    onAction: (AccountAction) -> Unit,
-    onUsernameDraftChange: (String) -> Unit,
-    onUsernameSave: () -> Unit,
-    onUsernameDismiss: () -> Unit,
-    onEmailDraftChange: (String) -> Unit,
-    onEmailSave: () -> Unit,
-    onEmailDismiss: () -> Unit,
-    onPhoneDraftChange: (String) -> Unit,
-    onPhoneSave: () -> Unit,
-    onPhoneDismiss: () -> Unit,
+    onBackClick: () -> Unit = {},
+    onUsernameClick: () -> Unit = {},
+    onEmailClick: () -> Unit = {},
+    onPhoneClick: () -> Unit = {},
+    onPasswordClick: () -> Unit = {},
+    onUsernameDraftChange: (String) -> Unit = {},
+    onUsernameSave: () -> Unit = {},
+    onUsernameDismiss: () -> Unit = {},
+    onEmailDraftChange: (String) -> Unit = {},
+    onEmailSave: () -> Unit = {},
+    onEmailDismiss: () -> Unit = {},
+    onPhoneDraftChange: (String) -> Unit = {},
+    onPhoneSave: () -> Unit = {},
+    onPhoneDismiss: () -> Unit = {},
+    onRetryClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
@@ -123,257 +117,254 @@ fun AccountScreen(
                 )
             }
 
-            Column(
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(AccountDimensions.screenPadding),
-                verticalArrangement = Arrangement.spacedBy(
-                    AccountDimensions.itemSpacing
-                )
             ) {
-                AccountSectionHeading(
-                    text = "Данные учётной записи"
-                )
-
-                AccountSettingCard(
-                    title = "Имя пользователя",
-                    value = state.username.value.ifBlank {
-                        "Не указано"
-                    },
-                    icon = Icons.Default.Person,
-                    onClick = {
-                        onAction(AccountAction.CHANGE_USERNAME)
+                when (state) {
+                    AccountUIState.Loading -> {
+                        LoadingScreen(
+                            message = "Загрузка профиля..."
+                        )
                     }
-                )
 
-                AccountSettingCard(
-                    title = "Электронная почта",
-                    value = state.email.value
-                        ?.takeIf { it.isNotBlank() }
-                        ?: "Не привязана",
-                    icon = Icons.Default.Email,
-                    onClick = {
-                        onAction(AccountAction.CHANGE_EMAIL)
+                    is AccountUIState.Error -> {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(AccountDimensions.screenPadding),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(
+                                AccountDimensions.itemSpacing
+                            )
+                        ) {
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+
+                            TextButton(onClick = onRetryClick) {
+                                Text("Повторить")
+                            }
+                        }
                     }
-                )
 
-                AccountSettingCard(
-                    title = "Телефон",
-                    value = state.phone.value
-                        ?.takeIf { it.isNotBlank() }
-                        ?: "Не привязан",
-                    icon = Icons.Default.Phone,
-                    onClick = {
-                        onAction(AccountAction.CHANGE_PHONE)
+                    is AccountUIState.Content -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(AccountDimensions.screenPadding),
+                            verticalArrangement = Arrangement.spacedBy(
+                                AccountDimensions.itemSpacing
+                            )
+                        ) {
+                            AccountSectionHeading(
+                                text = "Данные учётной записи"
+                            )
+
+                            AccountSettingCard(
+                                title = "Имя пользователя",
+                                value = state.profile.username.ifBlank {
+                                    "Не указано"
+                                },
+                                icon = Icons.Default.Person,
+                                onClick = onUsernameClick
+                            )
+
+                            AccountSettingCard(
+                                title = "Электронная почта",
+                                value = state.profile.email
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: "Не привязана",
+                                icon = Icons.Default.Email,
+                                onClick = onEmailClick
+                            )
+
+                            AccountSettingCard(
+                                title = "Телефон",
+                                value = state.profile.phone
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: "Не привязан",
+                                icon = Icons.Default.Phone,
+                                onClick = onPhoneClick
+                            )
+
+                            AccountSectionHeading(
+                                text = "Безопасность"
+                            )
+
+                            AccountSettingCard(
+                                title = "Изменить пароль",
+                                value = "Обновить пароль для входа",
+                                icon = Icons.Default.Lock,
+                                onClick = onPasswordClick
+                            )
+                        }
                     }
-                )
-
-                AccountSectionHeading(
-                    text = "Безопасность"
-                )
-
-                AccountSettingCard(
-                    title = "Изменить пароль",
-                    value = "Обновить пароль для входа",
-                    icon = Icons.Default.Lock,
-                    onClick = {
-                        onAction(AccountAction.CHANGE_PASSWORD)
-                    }
-                )
+                }
             }
         }
     }
 
-    if (state.username.isEditorOpen) {
-        AlertDialog(
-            onDismissRequest = onUsernameDismiss,
-            title = {
-                Text("Имя пользователя")
-            },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Демонстрационный профиль. " +
-                                "Изменение не отправляется на сервер.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+    if (state is AccountUIState.Content) {
+        when (val editor = state.editor) {
+            AccountEditorUiState.Closed -> Unit
 
-                    OutlinedTextField(
-                        value = state.username.draft,
-                        onValueChange = onUsernameDraftChange,
-                        label = {
-                            Text("Новое имя")
-                        },
-                        singleLine = true,
-                        enabled = !state.username.isSaving,
-                        isError = state.username.error != null,
-                        supportingText = {
-                            Text(
-                                text = state.username.error
-                                    ?: "От 3 до 32 символов"
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = onUsernameSave,
-                    enabled = !state.username.isSaving
-                ) {
-                    Text(
-                        text = if (state.username.isSaving) {
-                            "Сохранение..."
-                        } else {
-                            "Сохранить"
-                        }
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = onUsernameDismiss,
-                    enabled = !state.username.isSaving
-                ) {
-                    Text("Отмена")
+            is AccountEditorUiState.Editing -> {
+                when (editor.field) {
+                    AccountField.USERNAME -> {
+                        AccountEditorDialog(
+                            editor = editor,
+                            onDraftChange = onUsernameDraftChange,
+                            onSave = onUsernameSave,
+                            onDismiss = onUsernameDismiss
+                        )
+                    }
+
+                    AccountField.EMAIL -> {
+                        AccountEditorDialog(
+                            editor = editor,
+                            onDraftChange = onEmailDraftChange,
+                            onSave = onEmailSave,
+                            onDismiss = onEmailDismiss
+                        )
+                    }
+
+                    AccountField.PHONE -> {
+                        AccountEditorDialog(
+                            editor = editor,
+                            onDraftChange = onPhoneDraftChange,
+                            onSave = onPhoneSave,
+                            onDismiss = onPhoneDismiss
+                        )
+                    }
                 }
             }
-        )
+        }
+    }
+}
+
+@Composable
+private fun AccountEditorDialog(
+    editor: AccountEditorUiState.Editing,
+    onDraftChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isSaving = editor.status == AccountEditorStatus.Saving
+
+    val errorMessage = when (val status = editor.status) {
+        is AccountEditorStatus.Invalid -> status.message
+        is AccountEditorStatus.SaveError -> status.message
+        AccountEditorStatus.Input,
+        AccountEditorStatus.Saving -> null
     }
 
-    if (state.email.isEditorOpen) {
-        AlertDialog(
-            onDismissRequest = onEmailDismiss,
-            title = {
-                Text("Электронная почта")
-            },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Демонстрационный профиль. " +
-                                "Письмо подтверждения не отправляется.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+    val title = when (editor.field) {
+        AccountField.USERNAME -> "Имя пользователя"
+        AccountField.EMAIL -> "Электронная почта"
+        AccountField.PHONE -> "Номер телефона"
+    }
 
-                    OutlinedTextField(
-                        value = state.email.draft,
-                        onValueChange = onEmailDraftChange,
-                        label = {
-                            Text("Новая почта")
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Email
-                        ),
-                        singleLine = true,
-                        enabled = !state.email.isSaving,
-                        isError = state.email.error != null,
-                        supportingText = {
-                            Text(
-                                text = state.email.error
-                                    ?: "Например: user@example.com"
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = onEmailSave,
-                    enabled = !state.email.isSaving
-                ) {
-                    Text(
-                        text = if (state.email.isSaving) {
-                            "Сохранение..."
-                        } else {
-                            "Сохранить"
-                        }
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = onEmailDismiss,
-                    enabled = !state.email.isSaving
-                ) {
-                    Text("Отмена")
-                }
+    val label = when (editor.field) {
+        AccountField.USERNAME -> "Новое имя"
+        AccountField.EMAIL -> "Новая почта"
+        AccountField.PHONE -> "Новый номер"
+    }
+
+    val hint = when (editor.field) {
+        AccountField.USERNAME -> "От 3 до 32 символов"
+        AccountField.EMAIL -> "Например: user@example.com"
+        AccountField.PHONE -> "Укажите +, код страны и номер"
+    }
+
+    val description = when (editor.field) {
+        AccountField.USERNAME ->
+            "Демонстрационный профиль. " +
+                    "Изменение не отправляется на сервер."
+
+        AccountField.EMAIL ->
+            "Демонстрационный профиль. " +
+                    "Письмо подтверждения не отправляется."
+
+        AccountField.PHONE ->
+            "Демонстрационный профиль. " +
+                    "SMS-подтверждение не отправляется."
+    }
+
+    val keyboardType = when (editor.field) {
+        AccountField.USERNAME -> KeyboardType.Text
+        AccountField.EMAIL -> KeyboardType.Email
+        AccountField.PHONE -> KeyboardType.Phone
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            if (!isSaving) {
+                onDismiss()
             }
-        )
-    }
+        },
+        title = {
+            Text(title)
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium
+                )
 
-    if (state.phone.isEditorOpen) {
-        AlertDialog(
-            onDismissRequest = onPhoneDismiss,
-            title = {
-                Text("Номер телефона")
-            },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Демонстрационный профиль. " +
-                                "SMS-подтверждение не отправляется.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-
-                    OutlinedTextField(
-                        value = state.phone.draft,
-                        onValueChange = onPhoneDraftChange,
-                        label = {
-                            Text("Новый номер")
-                        },
-                        placeholder = {
+                OutlinedTextField(
+                    value = editor.draft,
+                    onValueChange = onDraftChange,
+                    label = {
+                        Text(label)
+                    },
+                    placeholder = {
+                        if (editor.field == AccountField.PHONE) {
                             Text("+7 (999) 123-45-67")
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Phone
-                        ),
-                        singleLine = true,
-                        enabled = !state.phone.isSaving,
-                        isError = state.phone.error != null,
-                        supportingText = {
-                            Text(
-                                text = state.phone.error
-                                    ?: "Укажите +, код страны и номер"
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = onPhoneSave,
-                    enabled = !state.phone.isSaving
-                ) {
-                    Text(
-                        text = if (state.phone.isSaving) {
-                            "Сохранение..."
-                        } else {
-                            "Сохранить"
                         }
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = onPhoneDismiss,
-                    enabled = !state.phone.isSaving
-                ) {
-                    Text("Отмена")
-                }
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = keyboardType
+                    ),
+                    singleLine = true,
+                    enabled = !isSaving,
+                    isError = errorMessage != null,
+                    supportingText = {
+                        Text(errorMessage ?: hint)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        )
-    }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onSave,
+                enabled = !isSaving
+            ) {
+                Text(
+                    text = if (isSaving) {
+                        "Сохранение..."
+                    } else {
+                        "Сохранить"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSaving
+            ) {
+                Text("Отмена")
+            }
+        }
+    )
 }
 
 @Composable
@@ -459,6 +450,16 @@ private fun AccountSettingCard(
     }
 }
 
+private fun previewAccountContent(): AccountUIState.Content {
+    return AccountUIState.Content(
+        profile = AccountProfileUiState(
+            username = "user_001",
+            email = "user@example.com",
+            phone = null
+        )
+    )
+}
+
 @Preview(
     name = "Аккаунт - светлая тема",
     showBackground = true,
@@ -477,26 +478,75 @@ private fun AccountSettingCard(
 private fun AccountScreenPreview() {
     MessengerTheme(dynamicColor = false) {
         AccountScreen(
-            state = AccountUIState(
-                username = UsernameUiState(
-                    value = "user_001"
-                ),
-                email = EmailUiState(
-                    value = "user@example.com"
-                ),
-                phone = PhoneUiState()
-            ),
-            onBackClick = {},
-            onAction = {},
-            onUsernameDraftChange = {},
-            onUsernameSave = {},
-            onUsernameDismiss = {},
-            onEmailDraftChange = {},
-            onEmailSave = {},
-            onEmailDismiss = {},
-            onPhoneDraftChange = {},
-            onPhoneSave = {},
-            onPhoneDismiss = {},
+            state = previewAccountContent()
+        )
+    }
+}
+
+@Preview(
+    name = "Аккаунт - загрузка",
+    showBackground = true
+)
+@Composable
+private fun AccountLoadingPreview() {
+    MessengerTheme(dynamicColor = false) {
+        AccountScreen(
+            state = AccountUIState.Loading
+        )
+    }
+}
+
+@Preview(
+    name = "Аккаунт - ошибка загрузки",
+    showBackground = true
+)
+@Composable
+private fun AccountErrorPreview() {
+    MessengerTheme(dynamicColor = false) {
+        AccountScreen(
+            state = AccountUIState.Error(
+                message = "Не удалось загрузить профиль"
+            )
+        )
+    }
+}
+
+@Preview(
+    name = "Аккаунт - ошибка ввода",
+    showBackground = true
+)
+@Composable
+private fun AccountInvalidInputPreview() {
+    MessengerTheme(dynamicColor = false) {
+        AccountScreen(
+            state = previewAccountContent().copy(
+                editor = AccountEditorUiState.Editing(
+                    field = AccountField.USERNAME,
+                    draft = "А",
+                    status = AccountEditorStatus.Invalid(
+                        message = "Введите от 3 до 32 символов"
+                    )
+                )
+            )
+        )
+    }
+}
+
+@Preview(
+    name = "Аккаунт - сохранение",
+    showBackground = true
+)
+@Composable
+private fun AccountSavingPreview() {
+    MessengerTheme(dynamicColor = false) {
+        AccountScreen(
+            state = previewAccountContent().copy(
+                editor = AccountEditorUiState.Editing(
+                    field = AccountField.EMAIL,
+                    draft = "new@example.com",
+                    status = AccountEditorStatus.Saving
+                )
+            )
         )
     }
 }

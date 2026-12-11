@@ -8,18 +8,14 @@ import com.example.messenger.data.repository.InMemoryMessageRepository
 import com.example.messenger.data.repository.MessageCursor
 import com.example.messenger.ui.state.PrivateMessagesUiState
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.collections.buildSet
-import kotlin.collections.emptySet
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 
@@ -29,26 +25,22 @@ class PrivateMessagesViewModel(
     private val _uiState = MutableStateFlow(PrivateMessagesUiState())
     val uiState = _uiState.asStateFlow()
 
+    private val historyRevision = MutableStateFlow(0L)
     private var initialPageLoaded = false
     private var nextCursor: MessageCursor? = null
 
     init {
         observeSearchInput()
         viewModelScope.launch {
-            uiState.map { it.messages to it.submittedSearchQuery }
-                .distinctUntilChanged()
-                .collectLatest { (messages, query) ->
-                    val matches = if (query.isEmpty()) emptySet() else withContext(Dispatchers.Default) {
-                        buildSet {
-                            for (message in messages) {
-                                ensureActive()
-                                if (message.text.contains(query, ignoreCase = true)) add(message.id)
-                            }
-                        }
-                    }
+            combine(
+                uiState.map { it.submittedSearchQuery }.distinctUntilChanged(),
+                historyRevision
+            ) { query, revision -> query to revision }
+                .collectLatest { (query, revision) ->
+                    val results = repository.searchMessages(query)
                     _uiState.update { state ->
-                        if (state.messages === messages && state.submittedSearchQuery == query) {
-                            state.copy(matchingMessageIds = matches)
+                        if (state.submittedSearchQuery == query && historyRevision.value == revision) {
+                            state.copy(searchResults = results)
                         } else {
                             state
                         }
@@ -98,6 +90,7 @@ class PrivateMessagesViewModel(
 
         val message = ChatMessage(text = text)
         repository.sendMessage(message)
+        historyRevision.update { it + 1 }
         _uiState.update { it.copy(messages = it.messages + message, messageQuery = "") }
         return true
     }
@@ -107,7 +100,7 @@ class PrivateMessagesViewModel(
             if (it.searchQuery == value) it else it.copy(
                 searchQuery = value,
                 submittedSearchQuery = "",
-                matchingMessageIds = emptySet()
+                searchResults = emptyList()
             )
         }
     }

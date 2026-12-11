@@ -24,6 +24,8 @@ class SettingsRepo(
     private val dataStore = context.applicationContext.settingsDataStore
 
     private object Keys {
+        val mainHeaderOrder = stringPreferencesKey("main_header_order")
+        val mainHeaderCompact = booleanPreferencesKey("main_header_compact")
         val themeMod = stringPreferencesKey("theme_mod")
         val dynamicColor = booleanPreferencesKey("dynamic_color")
         val showOnlineStatus = booleanPreferencesKey("show_online_status")
@@ -53,7 +55,12 @@ class SettingsRepo(
                 mode.name == savedTheme
             } ?: ThemeMod.SYSTEM
 
+            val defaultLayout = MainHeaderLayout()
+            val savedOrder = preferences[Keys.mainHeaderOrder]?.split(',')?.mapNotNull { it.toIntOrNull() }
+            val order = savedOrder?.takeIf { it.sorted() == defaultLayout.order } ?: defaultLayout.order
+
             AppSettings(
+                mainHeaderLayout = MainHeaderLayout(order, preferences[Keys.mainHeaderCompact] ?: true),
                 themeMod = themeMod,
                 dynamicColor = preferences[Keys.dynamicColor] ?: true,
                 privacy = PrivacySettings(
@@ -75,6 +82,13 @@ class SettingsRepo(
             )
         }
         .distinctUntilChanged()
+
+    suspend fun setMainHeaderLayout(layout: MainHeaderLayout) {
+        dataStore.edit { preferences ->
+            preferences[Keys.mainHeaderOrder] = layout.order.joinToString(",")
+            preferences[Keys.mainHeaderCompact] = layout.compact
+        }
+    }
 
     suspend fun setThemeMod(themeMod: ThemeMod) {
         dataStore.edit { preferences ->

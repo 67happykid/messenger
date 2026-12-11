@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.example.messenger.data.settings.MainHeaderLayout
 import com.example.messenger.ui.theme.AppTheme
 
 @Composable
@@ -37,15 +38,12 @@ fun DraggableMainHeader(
     searchContent: @Composable () -> Unit,
     actionsContent: @Composable () -> Unit,
     mainContent: @Composable () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    savedLayout: MainHeaderLayout = MainHeaderLayout(),
+    onLayoutChange: ((MainHeaderLayout) -> Unit)? = null
 ) {
-    var displayOrder by rememberSaveable {
-        mutableStateOf(listOf(0, 1, 2))
-    }
-
-    var compact by rememberSaveable {
-        mutableStateOf(true)
-    }
+    var displayOrder by rememberSaveable(savedLayout.order) { mutableStateOf(savedLayout.order) }
+    var compact by rememberSaveable(savedLayout.compact) { mutableStateOf(savedLayout.compact) }
 
     var draggedBlock by remember {
         mutableStateOf<Int?>(null)
@@ -121,8 +119,6 @@ fun DraggableMainHeader(
             }
 
             remaining.add(insertionIndex, block)
-            displayOrder = remaining.toList()
-            compact = true
         } else {
             val insertionIndex = remaining.count { other ->
                 val center = blockBounds[other]?.center?.y
@@ -132,10 +128,12 @@ fun DraggableMainHeader(
             }
 
             remaining.add(insertionIndex, block)
-            displayOrder = remaining.toList()
-            compact = false
         }
 
+        val layout = MainHeaderLayout(order = remaining.toList(), compact = target != null)
+        displayOrder = layout.order
+        compact = layout.compact
+        onLayoutChange?.invoke(layout)
         draggedBlock = null
         dragOffset = Offset.Zero
         mergeTarget = null

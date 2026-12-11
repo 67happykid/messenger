@@ -19,6 +19,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import com.example.messenger.ui.screens.ErrorScreen
 import com.example.messenger.ui.screens.LoadingScreen
@@ -83,7 +86,17 @@ fun AppNavigation(
     val backStack = rememberNavBackStack(MainRoute)
     val serverViewModel: ServerViewModel = viewModel()
     val serverState by serverViewModel.uiState.collectAsStateWithLifecycle()
+    var openServerId by rememberSaveable { mutableStateOf<Int?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(openServerId, serverState.servers) {
+        val serverId = openServerId ?: return@LaunchedEffect
+        if (serverState.servers.none { it.id == serverId }) {
+            openServerId = null
+        } else if (serverViewModel.uiState.value.selectedServerId != serverId) {
+            serverViewModel.onAction(ServerAction.SelectServer(serverId))
+        }
+    }
 
     LaunchedEffect(serverState.notice) {
         val notice = serverState.notice ?: return@LaunchedEffect
@@ -94,16 +107,13 @@ fun AppNavigation(
     val goBack: () -> Unit = {
         if (backStack.size > 1) {
             backStack.removeAt(backStack.lastIndex)
-            val serverRoute = backStack.lastOrNull() as? ServerRoute
-            if (serverRoute != null &&
-                serverViewModel.uiState.value.servers.none { it.id == serverRoute.serverId }
-            ) {
-                backStack.removeAt(backStack.lastIndex)
-            }
+
         }
     }
 
     fun selectTab(tab: MainTab) {
+        openServerId = null
+        serverViewModel.onAction(ServerAction.CloseChannel)
         val route: NavKey = when (tab) {
             MainTab.HOME -> MainRoute
             MainTab.SETTINGS -> SettingsRoute
@@ -193,14 +203,24 @@ fun AppNavigation(
                             onOnlyFavoritesChange = mainViewModel::updateOnlyFavorites,
                             onRetryClick = mainViewModel::loadData,
 
-                            onServerClick = {
-                                if (backStack.lastOrNull() == MainRoute) {
-                                    val demoServer = serverViewModel.uiState.value.servers.firstOrNull()
-                                    if (demoServer != null) {
-                                        serverViewModel.onAction(ServerAction.SelectServer(demoServer.id))
-                                        backStack.add(ServerRoute(demoServer.id))
-                                    }
+                            serverState = serverState.copy(selectedServerId = openServerId),
+                            serverMode = openServerId != null,
+                            isActive = backStack.lastOrNull() == MainRoute,
+                            onServerClick = { serverId ->
+                                if (backStack.lastOrNull() == MainRoute && openServerId != serverId) {
+                                    serverViewModel.onAction(ServerAction.SelectServer(serverId))
+                                    openServerId = serverId
                                 }
+                            },
+                            onServerAction = serverViewModel::onAction,
+                            onServerSettingsClick = { serverId ->
+                                if (backStack.lastOrNull() == MainRoute && openServerId == serverId) {
+                                    backStack.add(ServerSettingsRoute(serverId))
+                                }
+                            },
+                            onExitServer = {
+                                serverViewModel.onAction(ServerAction.CloseChannel)
+                                openServerId = null
                             },
 
                             headerLayout = headerLayout,
@@ -232,24 +252,14 @@ fun AppNavigation(
                         )
                     }
 
-                    serverEntries(
+                    serverSettingsEntry(
                         viewModel = serverViewModel,
-                        onSelectServer = { currentId, selectedId ->
-                            if (currentId != selectedId && backStack.lastOrNull() == ServerRoute(currentId)) {
-                                serverViewModel.onAction(ServerAction.SelectServer(selectedId))
-                                backStack[backStack.lastIndex] = ServerRoute(selectedId)
+                        onBack = {
+                            if (serverViewModel.uiState.value.servers.none { it.id == openServerId }) {
+                                openServerId = null
                             }
-                        },
-                        onOpenSettings = { serverId ->
-                            if (backStack.lastOrNull() == ServerRoute(serverId)) {
-                                backStack.add(ServerSettingsRoute(serverId))
-                            }
-                        },
-                        onMissingServer = { serverId ->
-                            if (backStack.lastOrNull() == ServerRoute(serverId)) goBack()
-                        },
-                        onBack = goBack,
-                        onProfileClick = { selectTab(MainTab.ACCOUNT) }
+                            goBack()
+                        }
                     )
 
                     entry<PrivateChatRoute> { route ->

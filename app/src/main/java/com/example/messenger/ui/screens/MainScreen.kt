@@ -1,6 +1,7 @@
 package com.example.messenger.ui.screens
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -52,6 +54,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.style.TextAlign
 import com.example.messenger.domain.ChatSummary
+import com.example.messenger.ui.server.ServerAction
+import com.example.messenger.ui.server.ServerUiState
 import com.example.messenger.ui.state.MainContentState
 import com.example.messenger.ui.state.MainUiState
 import com.example.messenger.data.settings.MainHeaderLayout
@@ -76,7 +80,13 @@ fun MainScreen(
     onRetryClick: () -> Unit = {},
     headerLayout: MainHeaderLayout = MainHeaderLayout(),
     onHeaderLayoutChange: ((MainHeaderLayout) -> Unit)? = null,
-    onServerClick: () -> Unit = {}
+    serverState: ServerUiState? = null,
+    serverMode: Boolean = false,
+    isActive: Boolean = true,
+    onServerClick: (Int) -> Unit = {},
+    onServerAction: (ServerAction) -> Unit = {},
+    onServerSettingsClick: (Int) -> Unit = {},
+    onExitServer: () -> Unit = {}
 ) {
     if (inviteToken != null) {
         //Обрабатываем переход по ссылке-приглашению в друзья
@@ -84,6 +94,17 @@ fun MainScreen(
 
     //Состояние, расширена ли область серверов (по умолчанию false)
     var isServersExpanded by rememberSaveable { mutableStateOf(false) }
+    val serverListState = rememberLazyListState()
+    val chatListState = rememberLazyListState()
+    val activeServerState = serverState?.takeIf { serverMode && it.selectedServer != null }
+
+    BackHandler(enabled = isActive && activeServerState != null) {
+        if (activeServerState?.selectedChannel != null) {
+            onServerAction(ServerAction.CloseChannel)
+        } else {
+            onExitServer()
+        }
+    }
 
     //Задний фон
     Box(
@@ -100,52 +121,66 @@ fun MainScreen(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 8.dp),
             searchContent = {
-                //Поле поиска
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp)
-                        .padding(end = 36.dp)
-                        .clip(RoundedCornerShape(32.dp))
-                        .background(AppTheme.colors.searchField)
-                        .padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    //Иконка поиска
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = AppTheme.colors.textColor,
-                        modifier = Modifier
-                            .size(16.dp)
-                    )
-
-                    //Поле поиска чатов
-                    BasicTextField(
-                        value = uiState.searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
+                if (activeServerState != null) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = activeServerState.selectedServer?.name.orEmpty(),
                             color = AppTheme.colors.textColor,
-                            fontSize = 13.sp
-                        ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    //Поле поиска
+                    Row(
                         modifier = Modifier
-                            .fillMaxWidth(),
-                        decorationBox = { innerTextField ->
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                if (uiState.searchQuery.isEmpty()) {
-                                    Text(
-                                        text = "Search",
-                                        color = AppTheme.colors.textColor,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1
-                                    )
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .padding(end = 36.dp)
+                            .clip(RoundedCornerShape(32.dp))
+                            .background(AppTheme.colors.searchField)
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        //Иконка поиска
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search",
+                            tint = AppTheme.colors.textColor,
+                            modifier = Modifier
+                                .size(16.dp)
+                        )
+
+                        //Поле поиска чатов
+                        BasicTextField(
+                            value = uiState.searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = AppTheme.colors.textColor,
+                                fontSize = 13.sp
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth(),
+                            decorationBox = { innerTextField ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (uiState.searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search",
+                                            color = AppTheme.colors.textColor,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    innerTextField()
                                 }
-                                innerTextField()
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             },
             actionsContent = {
@@ -153,7 +188,7 @@ fun MainScreen(
                     selectedTab = MainTab.HOME,
                     onTabClick = { tab ->
                         when (tab) {
-                            MainTab.HOME -> Unit
+                            MainTab.HOME -> if (activeServerState != null) onExitServer() else Unit
                             MainTab.SETTINGS -> onSettingsClick()
                             MainTab.ACCOUNT -> onProfileClick()
                         }
@@ -206,93 +241,27 @@ fun MainScreen(
                             .fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(gap)
                     ) {
-                        //Левая панель (Серверы)
-                        Box(
-                            modifier = Modifier
-                                .width(leftWidth)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(AppTheme.colors.layoutBackground)
-                        ) {
-                            //Вертикально прокручиваемый список серверов
-                            if (isChannelListEmpty) {
-                                EmptyListAction(
-                                    actionText = "Создать канал",
-                                    onClick = onCreateChannelClick
-                                )
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(
-                                        vertical = 12.dp,
-                                        horizontal = 8.dp
-                                    ),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    //Временная заглушка для проверки скрола на 15 серверах
-                                    items(15) { index ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(52.dp)
-                                                .clickable(onClick = onServerClick)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(
-                                                    MaterialTheme.colorScheme.chatBackground
-                                                )
-                                                .padding(horizontal = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            // Иконка сервера (всегда фиксирована у левого края, центрирована при 72dp)
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (index % 2 == 0) {
-                                                            Color(0xFF5865F2)
-                                                        } else {
-                                                            Color(0xFF57F287)
-                                                        }
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = "S${index + 1}",
-                                                    color = AppTheme.colors.textColor,
-                                                    style = MaterialTheme.typography.titleMedium
-                                                )
-                                            }
-
-                                            //Название сервера и статус (видны при расширении)
-                                            if (isServersExpanded) {
-                                                Column(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalArrangement = Arrangement.Center
-                                                ) {
-                                                    Text(
-                                                        text = "Server Community ${index + 1}",
-                                                        color = AppTheme.colors.textColor,
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = "${(index + 1) * 14} members • online",
-                                                        color = AppTheme.colors.textColor.copy(
-                                                            alpha = 0.6f
-                                                        ),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                        val servers = serverState?.servers.orEmpty()
+                        if (isChannelListEmpty || servers.isEmpty()) {
+                            Box(
+                                Modifier.width(leftWidth).fillMaxHeight()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(AppTheme.colors.layoutBackground)
+                            ) {
+                                EmptyListAction("Создать канал", onCreateChannelClick)
                             }
+                        } else {
+                            ServerList(
+                                servers = servers,
+                                expanded = isServersExpanded,
+                                onSelect = { serverId ->
+                                    isServersExpanded = false
+                                    onServerClick(serverId)
+                                },
+                                modifier = Modifier.width(leftWidth),
+                                listState = serverListState,
+                                selectedServerId = activeServerState?.selectedServerId
+                            )
                         }
 
                         //Правая панель (Чаты)
@@ -304,7 +273,14 @@ fun MainScreen(
                                 .background(AppTheme.colors.layoutBackground)
                         ) {
                             //Вертикально прокручиваемый список чатов
-                            if (isChatListEmpty) {
+                            if (activeServerState != null) {
+                                ServerScreen(
+                                    state = activeServerState,
+                                    onAction = onServerAction,
+                                    onSettingsClick = onServerSettingsClick,
+                                    embedded = true
+                                )
+                            } else if (isChatListEmpty) {
                                 EmptyListAction(
                                     actionText = "Создать чат",
                                     onClick = onCreateChatClick
@@ -395,6 +371,7 @@ fun MainScreen(
 
                                             MainContentState.CONTENT -> {
                                                 LazyColumn(
+                                                    state = chatListState,
                                                     modifier = Modifier.fillMaxSize(),
                                                     contentPadding = PaddingValues(
                                                         vertical = 12.dp,

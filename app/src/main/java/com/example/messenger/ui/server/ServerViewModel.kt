@@ -1,10 +1,23 @@
 package com.example.messenger.ui.server
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.messenger.data.server.ServerRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 enum class ServerRole {
     OWNER,
@@ -42,14 +55,13 @@ data class ServerInfo(
 }
 
 data class ServerUiState(
-    val servers: List<ServerInfo> = createSampleServers(),
-    val selectedServerId: Int? = 1,
+    val servers: List<ServerInfo> = emptyList(),
+    val selectedServerId: Int? = null,
     val selectedChannelId: Int? = null,
-    val searchQuery: String = "",
     val messageDraft: String = "",
-    val isServersExpanded: Boolean = false,
     val isMembersOpen: Boolean = false,
-    val notice: String? = null
+    val notice: String? = null,
+    val catalogStatus: ServerCatalogStatus = ServerCatalogStatus.LOADING
 ) {
     val selectedServer: ServerInfo?
         get() = servers.firstOrNull { it.id == selectedServerId }
@@ -58,14 +70,34 @@ data class ServerUiState(
         get() = selectedServer?.channels?.firstOrNull { it.id == selectedChannelId }
 }
 
+enum class ServerCatalogStatus {
+    LOADING,
+    LOADED,
+    FAILED
+}
+
+sealed interface ServerListUiState {
+    data object Loading : ServerListUiState
+    data class Content(val servers: List<ServerInfo>) : ServerListUiState
+    data object Empty : ServerListUiState
+    data object EmptySearch : ServerListUiState
+    data class Error(val canRetryLoad: Boolean) : ServerListUiState
+}
+
+private data class ServerSearchInput(
+    val query: String,
+    val sortByName: Boolean,
+    val servers: List<ServerInfo>,
+    val status: ServerCatalogStatus
+)
+
 sealed interface ServerAction {
     data class SelectServer(val id: Int) : ServerAction
     data class SelectChannel(val id: Int) : ServerAction
     data object CloseChannel : ServerAction
+    data object CloseServer : ServerAction
 
-    data class SearchChanged(val value: String) : ServerAction
     data class DraftChanged(val value: String) : ServerAction
-    data class  ServersExpanded(val value: Boolean) : ServerAction
     data class MembersOpen(val value: Boolean) : ServerAction
 
     data class RenameServer(val id: Int, val name: String) : ServerAction
@@ -93,8 +125,81 @@ sealed interface ServerAction {
 }
 
 class ServerViewModel : ViewModel() {
+    private val repository = ServerRepository()
     private val _uiState = MutableStateFlow(ServerUiState())
     val uiState: StateFlow<ServerUiState> = _uiState.asStateFlow()
+
+    private val _query = MutableStateFlow("")
+    val query: StateFlow<String> = _query.asStateFlow()
+
+    private val _sortByName = MutableStateFlow(false)
+    val sortByName: StateFlow<Boolean> = _sortByName.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val serverListState: StateFlow<ServerListUiState> = combine(
+        query.map { it.trim() }.distinctUntilChanged(),
+        sortByName,
+        uiState.map { it.servers to it.catalogStatus }.distinctUntilChanged()
+    ) { text, sorted, (servers, status) ->
+        ServerSearchInput(text, sorted, servers, status)
+    }.flatMapLatest { input ->
+        flow {
+            val result = when (input.status) {
+                ServerCatalogStatus.LOADING -> ServerListUiState.Loading
+                ServerCatalogStatus.FAILED -> ServerListUiState.Error(canRetryLoad = true)
+                ServerCatalogStatus.LOADED -> searchServers(input)
+            }
+            emit(result)
+        }.catch { error ->
+            if (error is CancellationException) throw error
+            if (error !is Exception) throw error
+            emit(ServerListUiState.Error(canRetryLoad = false))
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), ServerListUiState.Loading)
+
+    init {
+        loadServers()
+    }
+
+    fun setQuery(value: String) {
+        _query.value = value
+    }
+
+    fun setSortByName(value: Boolean) {
+        _sortByName.value = value
+    }
+
+    fun retryLoading() {
+        if (_uiState.value.catalogStatus == ServerCatalogStatus.FAILED) loadServers()
+    }
+
+    private fun loadServers() {
+        _uiState.update { it.copy(catalogStatus = ServerCatalogStatus.LOADING) }
+
+        viewModelScope.launch {
+            try {
+                val servers = repository.loadServers()
+                _uiState.update {
+                    it.copy(servers = servers, catalogStatus = ServerCatalogStatus.LOADED)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _uiState.update { it.copy(catalogStatus = ServerCatalogStatus.FAILED) }
+            }
+        }
+    }
+
+    private suspend fun searchServers(input: ServerSearchInput): ServerListUiState {
+        if (input.servers.isEmpty()) return ServerListUiState.Empty
+
+        val matches = repository.searchServers(input.servers, input.query, input.sortByName)
+        return if (matches.isEmpty()) {
+            ServerListUiState.EmptySearch
+        } else {
+            ServerListUiState.Content(matches)
+        }
+    }
 
     fun onAction(action: ServerAction) {
         _uiState.update { currentState ->
@@ -102,10 +207,9 @@ class ServerViewModel : ViewModel() {
                 is ServerAction.SelectServer -> currentState.selectServer(action.id)
                 is ServerAction.SelectChannel -> currentState.selectChannel(action.id)
                 ServerAction.CloseChannel -> currentState.closeChannel()
+                ServerAction.CloseServer -> currentState.selectServer(null)
 
-                is ServerAction.SearchChanged -> currentState.copy(searchQuery = action.value)
                 is ServerAction.DraftChanged -> currentState.copy(messageDraft = action.value)
-                is ServerAction.ServersExpanded -> currentState.copy(isServersExpanded = action.value)
                 is ServerAction.MembersOpen -> currentState.copy(isMembersOpen = action.value)
 
                 is ServerAction.RenameServer -> currentState.renameServer(action)
@@ -124,15 +228,13 @@ class ServerViewModel : ViewModel() {
     }
 }
 
-private fun ServerUiState.selectServer(serverId: Int): ServerUiState {
-    if (servers.none { it.id == serverId }) return this
+private fun ServerUiState.selectServer(serverId: Int?): ServerUiState {
+    if (serverId != null && servers.none { it.id == serverId }) return this
 
     return copy(
         selectedServerId = serverId,
         selectedChannelId = null,
-        searchQuery = "",
         messageDraft = "",
-        isServersExpanded = false,
         isMembersOpen = false
     )
 }
@@ -143,15 +245,13 @@ private fun ServerUiState.selectChannel(channelId: Int): ServerUiState {
 
     return copy(
         selectedChannelId = channelId,
-        messageDraft = "",
-        isServersExpanded = false
+        messageDraft = ""
     )
 }
 
 private fun ServerUiState.closeChannel(): ServerUiState = copy(
     selectedChannelId = null,
-    messageDraft = "",
-    isServersExpanded = false
+    messageDraft = ""
 )
 
 private fun ServerUiState.renameServer(action: ServerAction.RenameServer): ServerUiState {
@@ -295,9 +395,8 @@ private fun ServerUiState.removeServer(serverId: Int): ServerUiState {
 
     return copy(
         servers = remainingServers,
-        selectedServerId = remainingServers.firstOrNull()?.id,
+        selectedServerId = selectedServerId?.takeUnless { it == serverId },
         selectedChannelId = null,
-        searchQuery = "",
         messageDraft = "",
         isMembersOpen = false
     )
@@ -321,60 +420,4 @@ private fun ServerRole?.hasPermission(minimumRole: ServerRole): Boolean = when (
     ServerRole.OWNER -> this == ServerRole.OWNER
     ServerRole.ADMIN -> canManage()
     ServerRole.MEMBER -> this != null
-}
-
-private fun createSampleServers(): List<ServerInfo> = (1..15).map { serverId ->
-    ServerInfo(
-        id = serverId,
-        name = "Server Community $serverId",
-        members = createSampleMembers(serverId),
-        channels = createSampleChannels(serverId)
-    )
-}
-
-private fun createSampleMembers(serverId: Int): List<ServerMember> {
-    return (1..serverId * 14).map { memberId ->
-        val role = when {
-            memberId == ME && serverId == 1 -> ServerRole.OWNER
-            memberId == ME && serverId == 2 -> ServerRole.ADMIN
-            memberId == ME -> ServerRole.MEMBER
-            memberId == 2 -> ServerRole.OWNER
-            else -> ServerRole.MEMBER
-        }
-
-        ServerMember(
-            id = memberId,
-            name = if (memberId == ME) "Вы" else "Member $memberId · S$serverId",
-            role = role
-        )
-    }
-}
-
-private fun createSampleChannels(serverId: Int): List<ServerChannel> {
-    val names = listOf(
-        "announcements",
-        "rules",
-        "general",
-        "introductions",
-        "memes",
-        "projects-$serverId",
-        "General voice",
-        "Gaming room"
-    )
-
-    return names.mapIndexed { index, name ->
-        val type = if (index >= 6) ChannelType.VOICE else ChannelType.TEXT
-        val category = when {
-            index < 2 -> "ИНФОРМАЦИЯ"
-            type == ChannelType.TEXT -> "ТЕКСТОВЫЕ КАНАЛЫ"
-            else -> "ГОЛОСОВЫЕ КАНАЛЫ"
-        }
-
-        ServerChannel(
-            id = serverId * 100 + index,
-            name = name,
-            type = type,
-            category = category
-        )
-    }
 }

@@ -1,6 +1,5 @@
 package com.example.messenger.ui.navigation
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import com.example.messenger.ui.screens.ErrorScreen
@@ -11,7 +10,6 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import com.example.messenger.ui.screens.MainScreen
 import com.example.messenger.ui.screens.SettingsScreen
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -28,8 +26,6 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.messenger.ui.settings.AccountViewModel
-import androidx.compose.ui.platform.LocalContext
-import com.example.messenger.ui.screens.EmptyScreen
 import com.example.messenger.data.settings.PrivacySettings
 import com.example.messenger.ui.screens.PrivacyScreen
 import com.example.messenger.data.settings.SoundChange
@@ -63,6 +59,12 @@ fun AppNavigation(
     val goBack: () -> Unit = {
         if (backStack.size > 1){
             backStack.removeAt(backStack.lastIndex)
+        }
+    }
+
+    val openSettings: () -> Unit = {
+        if (backStack.lastOrNull() != SettingsRoute) {
+            backStack.add(SettingsRoute)
         }
     }
 
@@ -119,41 +121,10 @@ fun AppNavigation(
         },
 
         entryProvider = entryProvider {
-            entry <MainRoute> {
-                /*MainScreen(
+            entry<MainRoute> {
+                ServerNavigation(
                     inviteToken = inviteToken,
-                    onSettingsClick = {
-                        if (backStack.lastOrNull() != SettingsRoute) {
-                            backStack.add(SettingsRoute)
-                        }
-                    }
-                )*/
-                val context = LocalContext.current
-
-                EmptyScreen(
-                    inviteToken = inviteToken,
-
-                    onSettingsClick = {
-                        if (backStack.lastOrNull() != SettingsRoute) {
-                            backStack.add(SettingsRoute)
-                        }
-                    },
-
-                    onCreateChatClick = {
-                        Toast.makeText(
-                            context,
-                            "Создание чата пока не подключено",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-
-                    onCreateChannelClick = {
-                        Toast.makeText(
-                            context,
-                            "Создание канала пока не подключено",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    onAppSettingsClick = openSettings
                 )
             }
 

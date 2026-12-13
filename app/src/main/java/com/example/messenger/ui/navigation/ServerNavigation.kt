@@ -1,6 +1,7 @@
 package com.example.messenger.ui.navigation
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -9,6 +10,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -26,7 +29,10 @@ data object ServersRoute : NavKey
 data class ServerSettingsRoute(val serverId: Int) : NavKey
 
 @Composable
-fun ServerNavigation(onProfileClick: () -> Unit = {}) {
+fun ServerNavigation(
+    inviteToken: String?,
+    onAppSettingsClick: () -> Unit
+) {
     val viewModel: ServerViewModel = viewModel()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val backStack = rememberNavBackStack(ServersRoute)
@@ -50,13 +56,24 @@ fun ServerNavigation(onProfileClick: () -> Unit = {}) {
             onBack = ::goBack,
             entryProvider = entryProvider {
                 entry<ServersRoute> {
+                    val serverListState by viewModel.serverListState.collectAsStateWithLifecycle()
+                    val query by viewModel.query.collectAsStateWithLifecycle()
+                    val sortByName by viewModel.sortByName.collectAsStateWithLifecycle()
+
                     ServerScreen(
                         state = state,
+                        serverListState = serverListState,
+                        query = query,
+                        sortByName = sortByName,
+                        onQueryChange = viewModel::setQuery,
+                        onSortByNameChange = viewModel::setSortByName,
+                        onRetryLoading = viewModel::retryLoading,
+                        inviteToken = inviteToken,
                         onAction = viewModel::onAction,
                         onSettingsClick = { serverId ->
                             backStack.add(ServerSettingsRoute(serverId))
                         },
-                        onProfileClick = onProfileClick
+                        onAppSettingsClick = onAppSettingsClick
                     )
                 }
 
@@ -74,6 +91,9 @@ fun ServerNavigation(onProfileClick: () -> Unit = {}) {
             }
         )
 
-        SnackbarHost(hostState = snackbarHostState)
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
+        )
     }
 }

@@ -103,10 +103,10 @@ fun MessengerTheme(
         else -> LightColorScheme
     }
 
-    //Цвета, не зависящие от dynamic color
+    val baseAppColors = if (darkTheme) DarkAppColors else LightAppColors
     val appColors =
         if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            AppColors(
+            baseAppColors.copy(
                 mainBackground = colorScheme.background,
                 layoutBackground = colorScheme.surfaceContainer,
                 chatBackground = colorScheme.surfaceContainerHigh,
@@ -115,7 +115,7 @@ fun MessengerTheme(
                 textColor = colorScheme.onSurface
             )
         } else {
-            if (darkTheme) DarkAppColors else LightAppColors
+            baseAppColors
         }
 
     CompositionLocalProvider(LocalAppColors provides appColors) {

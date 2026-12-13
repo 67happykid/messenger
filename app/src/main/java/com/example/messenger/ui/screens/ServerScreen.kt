@@ -8,10 +8,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,32 +18,34 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -55,220 +55,104 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.messenger.R
 import com.example.messenger.ui.server.ChannelType
 import com.example.messenger.ui.server.ServerAction
 import com.example.messenger.ui.server.ServerChannel
 import com.example.messenger.ui.server.ServerInfo
+import com.example.messenger.ui.server.ServerListUiState
 import com.example.messenger.ui.server.ServerUiState
 import com.example.messenger.ui.theme.AppTheme
 import com.example.messenger.ui.theme.MessengerTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 @Composable
 fun ServerScreen(
     state: ServerUiState,
+    serverListState: ServerListUiState,
+    query: String,
+    sortByName: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSortByNameChange: (Boolean) -> Unit,
+    onRetryLoading: () -> Unit,
+    inviteToken: String?,
     onAction: (ServerAction) -> Unit,
     onSettingsClick: (Int) -> Unit,
-    onProfileClick: () -> Unit = {}
+    onAppSettingsClick: () -> Unit = {}
 ) {
     val selectedServer = state.selectedServer
-    if (selectedServer == null) {
-        EmptyServersScreen()
-        return
-    }
-
     val selectedChannel = state.selectedChannel
     val closeChannel = { onAction(ServerAction.CloseChannel) }
-    val swipeThreshold = with(LocalDensity.current) { 48.dp.toPx() }
+    val closeServer = { onAction(ServerAction.CloseServer) }
 
-    BackHandler(enabled = selectedChannel != null) {
-        closeChannel()
+    BackHandler(enabled = selectedServer != null) {
+        if (selectedChannel != null) closeChannel() else closeServer()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppTheme.colors.mainBackground)
-            .systemBarsPadding()
-            .imePadding()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (selectedChannel == null) {
-            ServerTopBar(
-                server = selectedServer,
-                searchQuery = state.searchQuery,
-                membersOpen = state.isMembersOpen,
-                onAction = onAction,
-                onProfileClick = onProfileClick
-            )
-
-            ServerPanels(
-                state = state,
-                server = selectedServer,
-                swipeThreshold = swipeThreshold,
-                onAction = onAction,
-                onSettingsClick = onSettingsClick,
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-            TextChannelHeader(
-                channelName = selectedChannel.name,
-                onBack = closeChannel
-            )
-
-            TextChannelMessages(
-                serverName = selectedServer.name,
-                channelName = selectedChannel.name,
-                modifier = Modifier
-                    .weight(1f)
-                    .pointerInput(swipeThreshold) {
-                        var dragDistance = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragDistance = 0f },
-                            onDragEnd = {
-                                if (dragDistance >= swipeThreshold) closeChannel()
-                                dragDistance = 0f
-                            },
-                            onDragCancel = { dragDistance = 0f },
-                            onHorizontalDrag = { change, amount ->
-                                change.consume()
-                                dragDistance += amount
-                            }
-                        )
-                    }
-            )
-
-            TextChannelComposer(
-                value = state.messageDraft,
-                onValueChange = { onAction(ServerAction.DraftChanged(it)) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun EmptyServersScreen() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppTheme.colors.mainBackground),
-        contentAlignment = Alignment.Center
-    ) {
-        Text("Нет доступных серверов", color = AppTheme.colors.textColor)
-    }
-}
-
-@Composable
-private fun ServerTopBar(
-    server: ServerInfo,
-    searchQuery: String,
-    membersOpen: Boolean,
-    onAction: (ServerAction) -> Unit,
-    onProfileClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(AppTheme.colors.layoutBackground)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        ChannelSearchField(
-            value = searchQuery,
-            onValueChange = { onAction(ServerAction.SearchChanged(it)) },
-            modifier = Modifier.weight(1f)
-        )
-
-        MembersButton(
-            server = server,
-            expanded = membersOpen,
-            onExpandedChange = { onAction(ServerAction.MembersOpen(it)) }
-        )
-
-        // Верхняя шестерёнка пока остаётся без действия.
-        IconButton(onClick = {}, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.Default.Settings,
-                contentDescription = "Общие настройки (пока не реализованы)",
-                tint = AppTheme.colors.textColor,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color.White)
-                .clickable(onClick = onProfileClick)
-        )
-    }
-}
-
-@Composable
-private fun ChannelSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .widthIn(max = 160.dp)
-            .height(36.dp)
-            .clip(RoundedCornerShape(32.dp))
-            .background(AppTheme.colors.searchField)
-            .padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Default.Search,
-            contentDescription = "Поиск каналов",
-            tint = AppTheme.colors.textColor,
-            modifier = Modifier.size(16.dp)
-        )
-
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = TextStyle(
-                color = AppTheme.colors.textColor,
-                fontSize = 13.sp
-            ),
-            modifier = Modifier.weight(1f),
-            decorationBox = { textField ->
-                Box(contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.search),
-                            color = AppTheme.colors.textColor,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1
-                        )
-                    }
-                    textField()
+    val channelPanel: (@Composable (Boolean, String) -> Unit)? =
+        if (selectedServer == null) null else { serverPanelExpanded, searchQuery ->
+            if (selectedChannel != null && !serverPanelExpanded) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextChannelHeader(channelName = selectedChannel.name, onBack = closeChannel)
+                    TextChannelMessages(
+                        serverName = selectedServer.name,
+                        channelName = selectedChannel.name,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextChannelComposer(
+                        value = state.messageDraft,
+                        onValueChange = { onAction(ServerAction.DraftChanged(it)) }
+                    )
                 }
+            } else {
+                ChannelList(
+                    server = selectedServer,
+                    channels = selectedServer.channels.filter { channel ->
+                        channel.name.contains(searchQuery.trim(), ignoreCase = true)
+                    },
+                    expanded = serverPanelExpanded,
+                    membersOpen = state.isMembersOpen,
+                    onMembersExpandedChange = { onAction(ServerAction.MembersOpen(it)) },
+                    onSelectChannel = { onAction(ServerAction.SelectChannel(it)) },
+                    onSettingsClick = onSettingsClick,
+                    onCloseServer = closeServer,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        )
-    }
+        }
+
+    MainScreen(
+        inviteToken = inviteToken,
+        onSettingsClick = onAppSettingsClick,
+        serverPanel = { expanded, expand, collapse ->
+            ServerListPanel(
+                state = serverListState,
+                expanded = expanded,
+                onExpand = expand,
+                query = query,
+                sortByName = sortByName,
+                onQueryChange = onQueryChange,
+                onSortByNameChange = onSortByNameChange,
+                onRetryLoading = onRetryLoading,
+                onSelect = { serverId ->
+                    onAction(ServerAction.SelectServer(serverId))
+                    collapse()
+                }
+            )
+        },
+        channelPanel = channelPanel
+    )
 }
 
 @Composable
@@ -282,17 +166,14 @@ private fun MembersButton(
     val listHeight = minOf(260.dp, (configuration.screenHeightDp.dp - 180.dp).coerceAtLeast(96.dp))
 
     Box {
-        IconButton(
-            onClick = { onExpandedChange(true) },
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.People,
-                contentDescription = "Участники сервера",
-                tint = AppTheme.colors.textColor,
-                modifier = Modifier.size(24.dp)
-            )
-        }
+        Text(
+            text = "Участники · ${server.memberCount}",
+            color = AppTheme.colors.textColor,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier
+                .clickable { onExpandedChange(true) }
+                .padding(vertical = 8.dp)
+        )
 
         DropdownMenu(
             expanded = expanded,
@@ -386,66 +267,95 @@ private fun MemberPreviewRow(name: String, memberId: Int) {
 }
 
 @Composable
-private fun ServerPanels(
-    state: ServerUiState,
-    server: ServerInfo,
-    swipeThreshold: Float,
-    onAction: (ServerAction) -> Unit,
-    onSettingsClick: (Int) -> Unit,
-    modifier: Modifier = Modifier
+private fun ServerListPanel(
+    state: ServerListUiState,
+    expanded: Boolean,
+    onExpand: () -> Unit,
+    query: String,
+    sortByName: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSortByNameChange: (Boolean) -> Unit,
+    onRetryLoading: () -> Unit,
+    onSelect: (Int) -> Unit
 ) {
-    val filteredChannels = server.channels.filter { channel ->
-        channel.name.contains(state.searchQuery.trim(), ignoreCase = true)
-    }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .pointerInput(swipeThreshold) {
-                var dragDistance = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { dragDistance = 0f },
-                    onDragEnd = {
-                        if (abs(dragDistance) >= swipeThreshold) {
-                            onAction(ServerAction.ServersExpanded(dragDistance > 0f))
-                        }
-                        dragDistance = 0f
-                    },
-                    onDragCancel = { dragDistance = 0f },
-                    onHorizontalDrag = { change, amount ->
-                        change.consume()
-                        dragDistance += amount
-                    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (expanded) {
+            Column(modifier = Modifier.padding(start = 8.dp, top = 8.dp, end = 8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    label = { Text("Поиск серверов") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FilterChip(
+                    selected = sortByName,
+                    onClick = { onSortByNameChange(!sortByName) },
+                    label = { Text("По названию") }
                 )
             }
-    ) {
-        val gap = 8.dp
-        val collapsedWidth = minOf(72.dp, ((maxWidth - gap) / 2).coerceAtLeast(0.dp))
-        val expandedWidth = (maxWidth - collapsedWidth - gap).coerceAtLeast(0.dp)
-        val serverPanelWidth = if (state.isServersExpanded) expandedWidth else collapsedWidth
-        val channelPanelWidth = if (state.isServersExpanded) collapsedWidth else expandedWidth
+        } else {
+            IconButton(onClick = onExpand, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Открыть поиск серверов",
+                    tint = AppTheme.colors.textColor
+                )
+            }
+        }
 
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(gap)
-        ) {
-            ServerList(
-                servers = state.servers,
-                expanded = state.isServersExpanded,
-                onSelect = { onAction(ServerAction.SelectServer(it)) },
-                modifier = Modifier.width(serverPanelWidth)
+        when (state) {
+            is ServerListUiState.Content -> ServerList(state.servers, expanded, onSelect)
+            ServerListUiState.Loading -> Box(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+            }
+            ServerListUiState.Empty -> ServerListMessage("Нет серверов")
+            ServerListUiState.EmptySearch -> ServerListMessage(
+                if (expanded) "Серверы не найдены" else "Нет совпадений"
             )
-
-            ChannelList(
-                server = server,
-                channels = filteredChannels,
-                expanded = state.isServersExpanded,
-                onSelectChannel = { onAction(ServerAction.SelectChannel(it)) },
-                onSettingsClick = onSettingsClick,
-                modifier = Modifier.width(channelPanelWidth)
-            )
+            is ServerListUiState.Error -> {
+                if (expanded || !state.canRetryLoad) {
+                    val message = if (state.canRetryLoad) {
+                        "Не удалось загрузить серверы"
+                    } else {
+                        "Ошибка поиска"
+                    }
+                    ServerListMessage(message)
+                }
+                if (state.canRetryLoad) {
+                    if (expanded) {
+                        TextButton(
+                            onClick = onRetryLoading,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            Text("Повторить загрузку")
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onRetryLoading,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Ошибка загрузки. Повторить")
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun ServerListMessage(message: String) {
+    Text(
+        text = message,
+        modifier = Modifier.fillMaxWidth().padding(8.dp),
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.bodySmall,
+        color = AppTheme.colors.textColor
+    )
 }
 
 @Composable
@@ -456,10 +366,7 @@ private fun ServerList(
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
-        modifier = modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(16.dp))
-            .background(AppTheme.colors.layoutBackground),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 12.dp, horizontal = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -546,8 +453,11 @@ private fun ChannelList(
     server: ServerInfo,
     channels: List<ServerChannel>,
     expanded: Boolean,
+    membersOpen: Boolean,
+    onMembersExpandedChange: (Boolean) -> Unit,
     onSelectChannel: (Int) -> Unit,
     onSettingsClick: (Int) -> Unit,
+    onCloseServer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -557,7 +467,13 @@ private fun ChannelList(
             .background(AppTheme.colors.layoutBackground)
     ) {
         if (!expanded) {
-            ChannelListHeader(server, onSettingsClick)
+            ChannelListHeader(
+                server = server,
+                onSettingsClick = onSettingsClick,
+                onCloseServer = onCloseServer,
+                membersOpen = membersOpen,
+                onMembersExpandedChange = onMembersExpandedChange
+            )
         }
 
         LazyColumn(
@@ -605,7 +521,10 @@ private fun ChannelList(
 @Composable
 private fun ChannelListHeader(
     server: ServerInfo,
-    onSettingsClick: (Int) -> Unit
+    onSettingsClick: (Int) -> Unit,
+    onCloseServer: () -> Unit,
+    membersOpen: Boolean,
+    onMembersExpandedChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -663,11 +582,20 @@ private fun ChannelListHeader(
             }
         }
 
-        Text(
-            text = "${server.memberCount} members",
-            color = AppTheme.colors.textColor.copy(alpha = 0.6f),
-            style = MaterialTheme.typography.labelSmall
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onCloseServer, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Вернуться к личным чатам",
+                    tint = AppTheme.colors.textColor
+                )
+            }
+            MembersButton(
+                server = server,
+                expanded = membersOpen,
+                onExpandedChange = onMembersExpandedChange
+            )
+        }
     }
 }
 
@@ -971,8 +899,21 @@ private fun sampleChannelMessages(): List<SampleChatMessage> = listOf(
 @Composable
 private fun ServerScreenPreview() {
     MessengerTheme(dynamicColor = false) {
+        val server = ServerInfo(
+            id = 1,
+            name = "Server Community 1",
+            channels = listOf(ServerChannel(100, "general", ChannelType.TEXT, "ТЕКСТОВЫЕ КАНАЛЫ")),
+            members = emptyList()
+        )
         ServerScreen(
-            state = ServerUiState(),
+            state = ServerUiState(servers = listOf(server), selectedServerId = server.id),
+            serverListState = ServerListUiState.Content(listOf(server)),
+            query = "",
+            sortByName = false,
+            onQueryChange = {},
+            onSortByNameChange = {},
+            onRetryLoading = {},
+            inviteToken = null,
             onAction = {},
             onSettingsClick = {}
         )

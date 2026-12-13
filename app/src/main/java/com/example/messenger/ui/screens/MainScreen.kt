@@ -26,7 +26,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -46,7 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -77,7 +77,13 @@ fun MainScreen(
     isChatListEmpty: Boolean = false,
     isChannelListEmpty: Boolean = false,
     onCreateChatClick: () -> Unit = {},
-    onCreateChannelClick: () -> Unit = {}
+    onCreateChannelClick: () -> Unit = {},
+    serverPanel: (@Composable (
+        expanded: Boolean,
+        expand: () -> Unit,
+        collapse: () -> Unit
+    ) -> Unit)? = null,
+    channelPanel: (@Composable (serverPanelExpanded: Boolean, searchQuery: String) -> Unit)? = null
 ){
     if (inviteToken != null) {
         //Обрабатываем переход по ссылке-приглашению в друзья
@@ -109,7 +115,8 @@ fun MainScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding()
+                .safeDrawingPadding()
+                .imePadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -415,7 +422,13 @@ fun MainScreen(
                             .background(AppTheme.colors.layoutBackground)
                     ) {
                         //Вертикально прокручиваемый список серверов
-                        if (isChannelListEmpty) {
+                        if (serverPanel != null) {
+                            serverPanel(
+                                isServersExpanded,
+                                { isServersExpanded = true },
+                                { isServersExpanded = false }
+                            )
+                        } else if (isChannelListEmpty) {
                             EmptyListAction(
                                 actionText = "Создать канал",
                                 onClick = onCreateChannelClick
@@ -494,7 +507,9 @@ fun MainScreen(
                             .background(AppTheme.colors.layoutBackground)
                     ) {
                         //Вертикально прокручиваемый список чатов
-                        if (isChatListEmpty) {
+                        if (channelPanel != null) {
+                            channelPanel(isServersExpanded, searchQuery)
+                        } else if (isChatListEmpty) {
                             EmptyListAction(
                                 actionText = "Создать чат",
                                 onClick = onCreateChatClick

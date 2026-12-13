@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,7 +84,7 @@ fun ServerScreen(
     state: ServerUiState,
     onAction: (ServerAction) -> Unit,
     onSettingsClick: (Int) -> Unit,
-    onProfileClick: () -> Unit = {}
+    embedded: Boolean = false
 ) {
     val selectedServer = state.selectedServer
     if (selectedServer == null) {
@@ -94,18 +96,21 @@ fun ServerScreen(
     val closeChannel = { onAction(ServerAction.CloseChannel) }
     val swipeThreshold = with(LocalDensity.current) { 48.dp.toPx() }
 
-    BackHandler(enabled = selectedChannel != null) {
+    BackHandler(enabled = !embedded && selectedChannel != null) {
         closeChannel()
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppTheme.colors.mainBackground)
-            .systemBarsPadding()
-            .imePadding()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 8.dp),
+            .then(
+                if (embedded) Modifier else Modifier
+                    .background(AppTheme.colors.mainBackground)
+                    .systemBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 8.dp)
+            ),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (selectedChannel == null) {
@@ -113,11 +118,21 @@ fun ServerScreen(
                 server = selectedServer,
                 searchQuery = state.searchQuery,
                 membersOpen = state.isMembersOpen,
-                onAction = onAction,
-                onProfileClick = onProfileClick
+                onAction = onAction
             )
 
-            ServerPanels(
+            if (embedded) {
+                ChannelList(
+                    server = selectedServer,
+                    channels = selectedServer.channels.filter {
+                        it.name.contains(state.searchQuery.trim(), ignoreCase = true)
+                    },
+                    expanded = false,
+                    onSelectChannel = { onAction(ServerAction.SelectChannel(it)) },
+                    onSettingsClick = onSettingsClick,
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                )
+            } else ServerPanels(
                 state = state,
                 server = selectedServer,
                 swipeThreshold = swipeThreshold,
@@ -178,8 +193,7 @@ private fun ServerTopBar(
     server: ServerInfo,
     searchQuery: String,
     membersOpen: Boolean,
-    onAction: (ServerAction) -> Unit,
-    onProfileClick: () -> Unit
+    onAction: (ServerAction) -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -202,23 +216,6 @@ private fun ServerTopBar(
             onExpandedChange = { onAction(ServerAction.MembersOpen(it)) }
         )
 
-        // Верхняя шестерёнка пока остаётся без действия.
-        IconButton(onClick = {}, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.Default.Settings,
-                contentDescription = "Общие настройки (пока не реализованы)",
-                tint = AppTheme.colors.textColor,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color.White)
-                .clickable(onClick = onProfileClick)
-        )
     }
 }
 
@@ -278,8 +275,8 @@ private fun MembersButton(
     onExpandedChange: (Boolean) -> Unit
 ) {
     val configuration = LocalConfiguration.current
-    val menuWidth = minOf(280.dp, (configuration.screenWidthDp.dp - 32.dp).coerceAtLeast(160.dp))
-    val listHeight = minOf(260.dp, (configuration.screenHeightDp.dp - 180.dp).coerceAtLeast(96.dp))
+    val menuWidth = minOf(280.dp, (configuration.screenWidthDp.dp - 32.dp)
+        .coerceAtLeast(160.dp))
 
     Box {
         IconButton(
@@ -299,6 +296,7 @@ private fun MembersButton(
             onDismissRequest = { onExpandedChange(false) },
             modifier = Modifier
                 .width(menuWidth)
+                .heightIn(max = 320.dp)
                 .shadow(30.dp)
                 .background(AppTheme.colors.layoutBackground)
         ) {
@@ -325,13 +323,11 @@ private fun MembersButton(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = listHeight),
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(server.members, key = { it.id }) { member ->
+                    server.members.forEach { member ->
                         MemberPreviewRow(member.name, member.id)
                     }
                 }
@@ -449,13 +445,16 @@ private fun ServerPanels(
 }
 
 @Composable
-private fun ServerList(
+internal fun ServerList(
     servers: List<ServerInfo>,
     expanded: Boolean,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    selectedServerId: Int? = null
 ) {
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(16.dp))
@@ -469,7 +468,7 @@ private fun ServerList(
                     .fillMaxWidth()
                     .height(52.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(AppTheme.colors.chatBackground)
+                    .background(if (server.id == selectedServerId) MaterialTheme.colorScheme.primaryContainer else AppTheme.colors.chatBackground)
                     .clickable { onSelect(server.id) }
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -944,11 +943,11 @@ private fun sampleChannelMessages(): List<SampleChatMessage> = listOf(
         author = "Alexey",
         time = "12:50",
         text = "Заходит однажды в бар улитка и говорит:\n" +
-            "— Можно виски с колой?\n" +
-            "— Простите, но мы не обслуживаем улиток.\n" +
-            "И бармен вышвырнул её за дверь.\n" +
-            "Через неделю заходит опять эта улитка и спрашивает:\n" +
-            "— Ну и нафига ты это сделал?!\n",
+                "— Можно виски с колой?\n" +
+                "— Простите, но мы не обслуживаем улиток.\n" +
+                "И бармен вышвырнул её за дверь.\n" +
+                "Через неделю заходит опять эта улитка и спрашивает:\n" +
+                "— Ну и нафига ты это сделал?!\n",
         avatarColor = Color(0xFFEB459E)
     ),
     SampleChatMessage(

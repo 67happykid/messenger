@@ -1,5 +1,9 @@
 package com.example.messenger.data.repository
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
 
 data class MessagePage(
     val messages: List<ChatMessage>,
@@ -15,6 +19,20 @@ class InMemoryMessageRepository(
         synchronized(history) {
             val index = history.binarySearchBy(message.cursor) { it.cursor }
             if (index < 0) history.add(-index - 1, message)
+        }
+    }
+
+    suspend fun searchMessages(query: String): List<ChatMessage> {
+        if (query.isBlank()) return emptyList()
+
+        return withContext(Dispatchers.Default) {
+            val snapshot = synchronized(history) { history.toList() }
+            buildList {
+                for (message in snapshot) {
+                    ensureActive()
+                    if (message.text.contains(query, ignoreCase = true)) add(message)
+                }
+            }
         }
     }
 

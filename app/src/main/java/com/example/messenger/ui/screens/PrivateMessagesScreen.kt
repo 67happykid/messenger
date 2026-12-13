@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
@@ -85,12 +86,15 @@ fun PrivateMessagesScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+    val isSearching = state.searchQuery.isNotBlank()
+    val displayedMessages = if (isSearching) state.searchResults else state.messages
 
     LaunchedEffect(listState, viewModel) {
         snapshotFlow {
             val messageCount = state.messages.size
             val layout = listState.layoutInfo
-            val atOldestMessage = state.hasMoreMessages && !state.isLoadingMessages && !state.loadFailed &&
+            val atOldestMessage = state.searchQuery.isBlank() && state.hasMoreMessages && !state.isLoadingMessages && !state.loadFailed &&
                     messageCount > 0 && layout.totalItemsCount == messageCount &&
                     layout.visibleItemsInfo.any {
                         messageCount - 1 - it.index <= HISTORY_PREFETCH_DISTANCE
@@ -202,7 +206,7 @@ fun PrivateMessagesScreen(
                             textStyle = MaterialTheme.typography.bodySmall.copy(
                                 color = AppTheme.colors.textColor,
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.weight(1f),
                             decorationBox = { innerTextField ->
                                 Box(contentAlignment = Alignment.CenterStart) {
                                     if (state.searchQuery.isEmpty()) {
@@ -217,6 +221,19 @@ fun PrivateMessagesScreen(
                                 }
                             }
                         )
+                        if (state.searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.updateSearchQuery("") },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Очистить поиск",
+                                    tint = AppTheme.colors.textColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
@@ -284,19 +301,19 @@ fun PrivateMessagesScreen(
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    state = listState,
+                    state = if (isSearching) searchListState else listState,
                     reverseLayout = true,
                     contentPadding = PaddingValues(vertical = 12.dp, horizontal = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)
                 ) {
-                    items(state.messages.asReversed(), key = { it.id }) { message ->
+                    items(displayedMessages.asReversed(), key = { it.id }) { message ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(36.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
-                                    if (message.id in state.matchingMessageIds)
+                                    if (isSearching)
                                         AppTheme.colors.foundMessBackground
                                     else
                                         AppTheme.colors.messageBackground
@@ -309,7 +326,7 @@ fun PrivateMessagesScreen(
                             val ind = message.text.indexOf(query, ignoreCase = true)
                             Text(
                                 text = buildAnnotatedString {
-                                    if (query.isNotEmpty() && ind != -1 && message.id in state.matchingMessageIds) {
+                                    if (query.isNotEmpty() && ind != -1 && isSearching) {
                                         append(message.text.subSequence(0, ind))
                                         withStyle(
                                             SpanStyle(
@@ -337,14 +354,14 @@ fun PrivateMessagesScreen(
                         }
                     }
                 }
-                if (state.loadFailed) {
+                if (!isSearching && state.loadFailed) {
                     TextButton(
                         onClick = viewModel::loadMoreMessages,
                         modifier = Modifier.align(Alignment.TopCenter)
                     ) {
                         Text("Повторить загрузку")
                     }
-                } else if (state.isLoadingMessages) {
+                } else if (!isSearching && state.isLoadingMessages) {
                     Text(
                         text = "Загрузка сообщений…",
                         color = AppTheme.colors.textColor,
@@ -399,7 +416,7 @@ fun PrivateMessagesScreen(
                         .clip(CircleShape)
                         .background(Color(0xFF9999FF))
                         .clickable {
-                            if (viewModel.sendMessage()) listState.requestScrollToItem(0)
+                            if (viewModel.sendMessage() && !isSearching) listState.requestScrollToItem(0)
                         }
                 ) {
                     Icon(

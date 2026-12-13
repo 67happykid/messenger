@@ -4,7 +4,7 @@ import com.example.messenger.data.repository.ChatMessage
 
 data class PrivateMessagesUiState(
     val messages: List<ChatMessage> = emptyList(),
-    val matchingMessageIds: Set<String> = emptySet(),
+    val searchResults: List<ChatMessage> = emptyList(),
     val messageQuery: String = "",
     val searchQuery: String = "",
     val submittedSearchQuery: String = "",

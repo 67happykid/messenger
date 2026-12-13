@@ -1,99 +1,97 @@
 package com.example.messenger.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.messenger.data.chat.DemoChatsRepo
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.messenger.data.chat.DemoFavoriteChatsRepo
-import com.example.messenger.domain.ChatSummary
-import com.example.messenger.ui.state.MainContentState
+import com.example.messenger.domain.ChatRepo
+import com.example.messenger.domain.ChatSearchParams
+import com.example.messenger.domain.ChatSnapshot
+import com.example.messenger.domain.LoadResult
+import com.example.messenger.domain.NetworkError
+import com.example.messenger.ui.state.MainOperationState
+import com.example.messenger.ui.state.MainResult
 import com.example.messenger.ui.state.MainUiState
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
-private data class MainDataState(
-    val chats: List<ChatSummary> = emptyList(),
-    val favoriteChatIds: Set<Int> = emptySet(),
-    val isLoading: Boolean = true,
-    val errorMessage: String? = null
-)
+private class MainSearchSession(
+    val params: ChatSearchParams,
+    val scope: CoroutineScope
+) {
+    var snapshot: ChatSnapshot? = null
 
-private data class MainSearchRequest(
-    val data: MainDataState,
-    val query: String,
-    val onlyFavorites: Boolean
-)
+    val operation = MutableStateFlow<MainOperationState>(
+        MainOperationState.Refreshing
+    )
 
-@OptIn(
-    FlowPreview::class,
-    ExperimentalCoroutinesApi::class
-)
+    var operationJob: Job? = null
+}
+
+@OptIn(FlowPreview::class)
 class MainViewModel(
-    private val chatsRepo: DemoChatsRepo = DemoChatsRepo(),
+    private val chatRepo: ChatRepo,
     private val favoriteChatsRepo: DemoFavoriteChatsRepo =
         DemoFavoriteChatsRepo()
 ) : ViewModel() {
 
-    private val _dataState = MutableStateFlow(MainDataState())
-    private val _searchQuery = MutableStateFlow("")
-    private val _onlyFavorites = MutableStateFlow(false)
+    private val searchQuery = MutableStateFlow("")
+    private val onlyFavorites = MutableStateFlow(false)
 
-    private var loadingJob: Job? = null
+    private val searchState = MutableStateFlow(MainUiState())
+    private val retryWaitSeconds = MutableStateFlow(0)
 
-    private val normalizedQuery = _searchQuery
-        .map { query -> query.trim() }
+    private var activeSession: MainSearchSession? = null
+    private var retryTimerJob: Job? = null
+
+    private val normalizedQuery = searchQuery
+        .map { query -> normalizeQuery(query) }
         .debounce { query ->
             if (query.isEmpty()) 0L else 300L
         }
         .distinctUntilChanged()
 
-    private val searchResults: Flow<MainUiState> = combine(
-        _dataState,
-        normalizedQuery,
-        _onlyFavorites
-    ) { data, query, onlyFavorites ->
-        MainSearchRequest(
-            data = data,
-            query = query,
-            onlyFavorites = onlyFavorites
-        )
-    }.flatMapLatest { request ->
-        search(request)
-    }
-
     val uiState: StateFlow<MainUiState> = combine(
-        _searchQuery,
-        _onlyFavorites,
-        searchResults
-    ) { query, onlyFavorites, result ->
+        searchQuery,
+        onlyFavorites,
+        searchState,
+        retryWaitSeconds
+    ) { query, favorites, state, waitSeconds ->
+
         val matchesCurrentInput =
-            result.searchQuery == query.trim() &&
-                    result.onlyFavorites == onlyFavorites
+            state.searchQuery == normalizeQuery(query) &&
+                    state.onlyFavorites == favorites
 
         if (matchesCurrentInput) {
-            result.copy(searchQuery = query)
+            state.copy(
+                searchQuery = query,
+                retryWaitSeconds = waitSeconds
+            )
         } else {
             MainUiState(
                 searchQuery = query,
-                onlyFavorites = onlyFavorites,
-                contentState = MainContentState.LOADING
+                onlyFavorites = favorites,
+                retryWaitSeconds = waitSeconds
             )
         }
     }.stateIn(
@@ -103,117 +101,255 @@ class MainViewModel(
     )
 
     init {
-        loadData()
+        viewModelScope.launch {
+            val favoriteIds =
+                favoriteChatsRepo.loadFavoriteChatIds()
+
+            combine(
+                normalizedQuery,
+                onlyFavorites
+            ) { query, favorites ->
+
+                ChatSearchParams(
+                    query = query,
+                    favoriteIds = if (favorites) {
+                        favoriteIds
+                    } else {
+                        null
+                    }
+                )
+            }
+                .distinctUntilChanged()
+                .collectLatest { params ->
+                    observeSearch(params)
+                }
+        }
     }
 
     fun updateSearchQuery(value: String) {
-        _searchQuery.value = value
+        searchQuery.value = value
     }
 
     fun updateOnlyFavorites(value: Boolean) {
-        _onlyFavorites.value = value
+        onlyFavorites.value = value
     }
 
     fun loadData() {
-        loadingJob?.cancel()
+        val session = currentSession() ?: return
 
-        _dataState.value = MainDataState()
+        if (retryWaitSeconds.value > 0) {
+            return
+        }
 
-        loadingJob = viewModelScope.launch {
-            try {
-                val (chats, favorites) = coroutineScope {
-                    val chatsDeferred = async {
-                        chatsRepo.loadChats()
-                    }
+        refresh(session)
+    }
 
-                    val favoritesDeferred = async {
-                        favoriteChatsRepo.loadFavoriteChatIds()
-                    }
+    fun loadNextPage() {
+        val session = currentSession() ?: return
+        val snapshot = session.snapshot ?: return
 
-                    chatsDeferred.await() to favoritesDeferred.await()
+        if (snapshot.nextCursor == null) {
+            return
+        }
+
+        if (session.operationJob?.isActive == true) {
+            return
+        }
+
+        if (retryWaitSeconds.value > 0) {
+            return
+        }
+
+        session.operation.value =
+            MainOperationState.LoadingMore
+
+        session.operationJob = session.scope.launch {
+            when (val result = chatRepo.loadNext(session.params)) {
+                is LoadResult.Success -> {
+                    session.operation.value =
+                        MainOperationState.Idle
                 }
 
-                _dataState.value = MainDataState(
-                    chats = chats,
-                    favoriteChatIds = favorites,
-                    isLoading = false
-                )
-            } catch (exception: CancellationException) {
-                throw exception
-            } catch (exception: Exception) {
-                _dataState.value = MainDataState(
-                    isLoading = false,
-                    errorMessage = "Не удалось загрузить список чатов"
-                )
+                is LoadResult.Failure -> {
+                    startRetryTimer(result.error)
+
+                    session.operation.value =
+                        MainOperationState.LoadMoreError(
+                            error = result.error
+                        )
+                }
             }
         }
     }
 
-    private fun search(
-        request: MainSearchRequest
-    ): Flow<MainUiState> = flow {
-        val data = request.data
+    private suspend fun observeSearch(
+        params: ChatSearchParams
+    ):Unit = coroutineScope {
 
-        val baseState = MainUiState(
-            searchQuery = request.query,
-            onlyFavorites = request.onlyFavorites
+        val session = MainSearchSession(
+            params = params,
+            scope = this
         )
 
-        if (data.isLoading) {
-            emit(baseState)
-            return@flow
-        }
+        activeSession = session
 
-        if (data.errorMessage != null) {
-            emit(
-                baseState.copy(
-                    contentState = MainContentState.ERROR,
-                    errorMessage = data.errorMessage
-                )
-            )
-            return@flow
-        }
-
-        if (data.chats.isEmpty()) {
-            emit(
-                baseState.copy(
-                    contentState = MainContentState.EMPTY
-                )
-            )
-            return@flow
-        }
-
-        emit(baseState)
-
-        val foundChats = chatsRepo.searchChats(
-            chats = data.chats,
-            query = request.query,
-            onlyFavorites = request.onlyFavorites,
-            favoriteChatIds = data.favoriteChatIds
+        searchState.value = MainUiState(
+            searchQuery = params.query,
+            onlyFavorites = params.favoriteIds != null
         )
 
-        emit(
-            baseState.copy(
-                visibleChats = foundChats,
-                contentState = if (foundChats.isEmpty()) {
-                    MainContentState.EMPTY_SEARCH
-                } else {
-                    MainContentState.CONTENT
+        try {
+            launch {
+                combine(
+                    chatRepo.observe(params),
+                    session.operation
+                ) { snapshot, operation ->
+
+                    session.snapshot = snapshot
+
+                    val result = when {
+                        snapshot != null -> {
+                            MainResult.Content(
+                                snapshot = snapshot,
+                                operation = operation
+                            )
+                        }
+
+                        operation is MainOperationState.RefreshError -> {
+                            MainResult.Error(
+                                error = operation.error
+                            )
+                        }
+
+                        else -> MainResult.Loading
+                    }
+
+                    MainUiState(
+                        searchQuery = params.query,
+                        onlyFavorites = params.favoriteIds != null,
+                        result = result
+                    )
+                }.collect { state ->
+                    searchState.value = state
                 }
-            )
-        )
-    }.catch { exception ->
-        if (exception is CancellationException) {
-            throw exception
+            }
+
+            refresh(session)
+
+            awaitCancellation()
+        } finally {
+            if (activeSession === session) {
+                activeSession = null
+            }
+        }
+    }
+
+    private fun refresh(
+        session: MainSearchSession
+    ) {
+        if (session.operationJob?.isActive == true) {
+            return
         }
 
-        emit(
-            MainUiState(
-                searchQuery = request.query,
-                onlyFavorites = request.onlyFavorites,
-                contentState = MainContentState.ERROR,
-                errorMessage = "Не удалось выполнить поиск"
-            )
-        )
+        session.operation.value =
+            MainOperationState.Refreshing
+
+        session.operationJob = session.scope.launch {
+            retryWaitSeconds.first { seconds ->
+                seconds == 0
+            }
+
+            when (val result = chatRepo.refresh(session.params)) {
+                is LoadResult.Success -> {
+                    session.operation.value =
+                        MainOperationState.Idle
+                }
+
+                is LoadResult.Failure -> {
+                    startRetryTimer(result.error)
+
+                    session.operation.value =
+                        MainOperationState.RefreshError(
+                            error = result.error
+                        )
+                }
+            }
+        }
+    }
+
+    private fun currentSession(): MainSearchSession? {
+        val session = activeSession ?: return null
+
+        val matchesCurrentInput =
+            session.params.query == normalizeQuery(searchQuery.value) &&
+                    (session.params.favoriteIds != null) ==
+                    onlyFavorites.value
+
+        return session.takeIf { matchesCurrentInput }
+    }
+
+    private fun startRetryTimer(
+        error: NetworkError
+    ) {
+        if (error !is NetworkError.RateLimited) {
+            return
+        }
+
+        retryTimerJob?.cancel()
+
+        val waitMillis = (
+                error.retryAfterMillis ?: 3000L
+                ).coerceAtLeast(0L)
+
+        val startedAt = TimeSource.Monotonic.markNow()
+
+        retryWaitSeconds.value = secondsRemaining(waitMillis)
+
+        retryTimerJob = viewModelScope.launch {
+            while (true) {
+                val remaining = (
+                        waitMillis - startedAt.elapsedNow().inWholeMilliseconds
+                        ).coerceAtLeast(0L)
+
+                retryWaitSeconds.value =
+                    secondsRemaining(remaining)
+
+                if (remaining == 0L) {
+                    break
+                }
+
+                delay(minOf(remaining, 1000L))
+            }
+        }
+    }
+
+    private fun secondsRemaining(
+        millis: Long
+    ): Int {
+        if (millis <= 0L) {
+            return 0
+        }
+
+        return ((millis - 1L) / 1000L + 1L)
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
+    }
+
+    private fun normalizeQuery(
+        query: String
+    ): String {
+        return query.trim().lowercase(Locale.ROOT)
+    }
+
+    companion object {
+        fun factory(
+            chatRepo: ChatRepo
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                MainViewModel(
+                    chatRepo = chatRepo
+                )
+            }
+        }
     }
 }

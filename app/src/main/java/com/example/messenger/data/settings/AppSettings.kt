@@ -35,10 +35,16 @@ enum class NotificationOption {
     SHOW_PREVIEW
 }
 
+data class MainHeaderLayout(
+    val order: List<Int> = listOf(0, 1, 2),
+    val compact: Boolean = true
+)
+
 data class AppSettings(
     val themeMod: ThemeMod = ThemeMod.SYSTEM,
     val dynamicColor: Boolean = true,
     val privacy: PrivacySettings = PrivacySettings(),
     val sound: SoundSettings = SoundSettings(),
     val notifications: NotificationSettings = NotificationSettings(),
+    val mainHeaderLayout: MainHeaderLayout = MainHeaderLayout(),
 )

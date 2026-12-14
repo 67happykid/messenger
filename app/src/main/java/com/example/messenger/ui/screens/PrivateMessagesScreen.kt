@@ -37,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,28 +54,15 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.messenger.data.repository.ChatMessage
-import com.example.messenger.data.repository.InMemoryMessageRepository
+import androidx.wear.compose.material3.FilledTonalButton
 import com.example.messenger.ui.theme.AppTheme
 import com.example.messenger.ui.viewmodel.PrivateMessagesViewModel
 
 private const val HISTORY_PREFETCH_DISTANCE = 10
-private val privateMessagesFactory by lazy {
-    val now = System.currentTimeMillis()
-    val history = List(60) { index ->
-        ChatMessage(
-            text = "Тестовое сообщение №${index + 1}",
-            isFromMe = index % 2 == 0,
-            timestamp = now - (60L - index) * 60_000L
-        )
-    }
-    PrivateMessagesViewModel.factory(InMemoryMessageRepository(history))
-}
 
 @Composable
 fun PrivateMessagesScreen(
-    viewModel: PrivateMessagesViewModel = viewModel(factory = privateMessagesFactory),
+    viewModel: PrivateMessagesViewModel,
     onSettingsClick: () -> Unit = {},
     onProfileClick: () -> Unit = {},
     onCallClick: () -> Unit = {},
@@ -94,11 +80,12 @@ fun PrivateMessagesScreen(
         snapshotFlow {
             val messageCount = state.messages.size
             val layout = listState.layoutInfo
-            val atOldestMessage = state.searchQuery.isBlank() && state.hasMoreMessages && !state.isLoadingMessages && !state.loadFailed &&
-                    messageCount > 0 && layout.totalItemsCount == messageCount &&
-                    layout.visibleItemsInfo.any {
-                        messageCount - 1 - it.index <= HISTORY_PREFETCH_DISTANCE
-                    }
+            val atOldestMessage =
+                state.searchQuery.isBlank() && state.hasMoreMessages && !state.isLoadingMessages && !state.loadFailed &&
+                        messageCount > 0 && layout.totalItemsCount == messageCount &&
+                        layout.visibleItemsInfo.any {
+                            messageCount - 1 - it.index <= HISTORY_PREFETCH_DISTANCE
+                        }
             if (atOldestMessage) messageCount else null
         }.collect { countAtTop ->
             if (countAtTop != null) viewModel.loadMoreMessages()
@@ -312,60 +299,91 @@ fun PrivateMessagesScreen(
                                 .fillMaxWidth()
                                 .heightIn(36.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    if (isSearching)
-                                        AppTheme.colors.foundMessBackground
-                                    else
-                                        AppTheme.colors.messageBackground
-                                )
+                                .clickable(enabled = message.id in state.failedIds) {
+                                    viewModel.retrySend(
+                                        message.id
+                                    )
+                                }
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            if (message.isFromMe) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(50.dp)
+                                )
+                            }
                             val query = state.submittedSearchQuery
                             val ind = message.text.indexOf(query, ignoreCase = true)
-                            Text(
-                                text = buildAnnotatedString {
-                                    if (query.isNotEmpty() && ind != -1 && isSearching) {
-                                        append(message.text.subSequence(0, ind))
-                                        withStyle(
-                                            SpanStyle(
-                                                background = Color.Yellow,
-                                                color = Color.Black
-                                            )
-                                        ) {
-                                            append(message.text.subSequence(ind, ind + query.length))
-                                        }
-                                        append(
-                                            message.text.subSequence(
-                                                ind + query.length,
-                                                message.text.length
-                                            )
-                                        )
-                                    }
-                                    else
-                                        append(message.text)
-                                },
-                                color = AppTheme.colors.textColor,
-                                style = MaterialTheme.typography.bodyLarge,
+                            Box(
                                 modifier = Modifier
-                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (message.isFromMe)
+                                            AppTheme.colors.foundMessBackground
+                                        else
+                                            AppTheme.colors.messageBackground
+                                    )
                             )
+                            {
+                                Text(
+                                    text = buildAnnotatedString {
+                                        if (query.isNotEmpty() && ind != -1 && isSearching) {
+                                            append(message.text.subSequence(0, ind))
+                                            withStyle(
+                                                SpanStyle(
+                                                    background = Color.Yellow,
+                                                    color = Color.Black
+                                                )
+                                            ) {
+                                                append(
+                                                    message.text.subSequence(
+                                                        ind,
+                                                        ind + query.length
+                                                    )
+                                                )
+                                            }
+                                            append(
+                                                message.text.subSequence(
+                                                    ind + query.length,
+                                                    message.text.length
+                                                )
+                                            )
+                                        } else
+                                            append(message.text)
+                                        if (message.id in state.pendingIds) append(" · (@)")
+                                        if (message.id in state.failedIds) append(" · Не отправлено")
+                                    },
+                                    color = AppTheme.colors.textColor,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                                )
+                            }
                         }
                     }
                 }
-                if (!isSearching && state.loadFailed) {
-                    TextButton(
+                if (isSearching && state.searchError != null) {
+                    FilledTonalButton(
+                        onClick = viewModel::retrySearch,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    ) { Text(viewModel.errorLabel(state.searchError) + " · Повторить") }
+                } else if (!isSearching && state.loadFailed) {
+                    FilledTonalButton(
                         onClick = viewModel::loadMoreMessages,
                         modifier = Modifier.align(Alignment.TopCenter)
                     ) {
-                        Text("Повторить загрузку")
+                        Text(viewModel.errorLabel(state.loadError) + " · Повторить")
                     }
                 } else if (!isSearching && state.isLoadingMessages) {
                     Text(
                         text = "Загрузка сообщений…",
                         color = AppTheme.colors.textColor,
-                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp)
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(8.dp)
                     )
                 }
             }
@@ -416,7 +434,9 @@ fun PrivateMessagesScreen(
                         .clip(CircleShape)
                         .background(Color(0xFF9999FF))
                         .clickable {
-                            if (viewModel.sendMessage() && !isSearching) listState.requestScrollToItem(0)
+                            if (viewModel.sendMessage() && !isSearching) listState.requestScrollToItem(
+                                0
+                            )
                         }
                 ) {
                     Icon(

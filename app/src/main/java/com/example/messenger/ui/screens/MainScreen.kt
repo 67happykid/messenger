@@ -64,9 +64,9 @@ import com.example.messenger.ui.components.Navbar
 import com.example.messenger.ui.components.MainTab
 import androidx.compose.foundation.layout.imePadding
 import com.example.messenger.domain.ChatSnapshot
+import com.example.messenger.domain.NetworkError
 import com.example.messenger.ui.state.MainResult
 import com.example.messenger.ui.state.MainOperationState
-import com.example.messenger.domain.NetworkError
 
 @Composable
 fun MainScreen(
@@ -90,7 +90,9 @@ fun MainScreen(
     onServerClick: (Int) -> Unit = {},
     onServerAction: (ServerAction) -> Unit = {},
     onServerSettingsClick: (Int) -> Unit = {},
-    onExitServer: () -> Unit = {}
+    onExitServer: () -> Unit = {},
+    onLoadMoreClick: () -> Unit = {},
+    onReauthorizeClick: () -> Unit = {}
 ) {
     if (inviteToken != null) {
         //Обрабатываем переход по ссылке-приглашению в друзья

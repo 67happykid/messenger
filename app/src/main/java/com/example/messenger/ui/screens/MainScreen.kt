@@ -82,6 +82,8 @@ fun MainScreen(
     onSearchQueryChange: (String) -> Unit = {},
     onOnlyFavoritesChange: (Boolean) -> Unit = {},
     onRetryClick: () -> Unit = {},
+    onLoadMoreClick: () -> Unit = {},
+    onReauthorizeClick: () -> Unit = {},
     headerLayout: MainHeaderLayout = MainHeaderLayout(),
     onHeaderLayoutChange: ((MainHeaderLayout) -> Unit)? = null,
     serverState: ServerUiState? = null,
@@ -358,6 +360,37 @@ fun MainScreen(
                                                 )
                                             }
 
+                                            MainContentState.OFFLINE -> {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .align(Alignment.Center)
+                                                        .padding(16.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Нет соединения с сервером",
+                                                        color = AppTheme.colors.textColor,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        textAlign = TextAlign.Center
+                                                    )
+
+                                                    Text(
+                                                        text = "Сохранённых данных для показа пока нет. " +
+                                                                "Подключитесь к серверу и повторите загрузку.",
+                                                        color = AppTheme.colors.textColor,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        textAlign = TextAlign.Center
+                                                    )
+
+                                                    MainChatErrorAction(
+                                                        uiState = uiState,
+                                                        onRetryClick = onRetryClick,
+                                                        onReauthorizeClick = onReauthorizeClick
+                                                    )
+                                                }
+                                            }
+
                                             MainContentState.ERROR -> {
                                                 Column(
                                                     modifier = Modifier
@@ -484,6 +517,28 @@ private fun MainChatRefreshControls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        if (content?.snapshot?.isLocalSearch == true) {
+            Text(
+                text = "Поиск среди сохранённых чатов",
+                color = AppTheme.colors.textColor,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        if (
+            content != null &&
+            content.isStale &&
+            !content.snapshot.isLocalSearch
+        ) {
+            Text(
+                text = "Сохранённые данные устарели",
+                color = AppTheme.colors.textColor,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center
+            )
+        }
+
         if (content != null) {
             if (uiState.error == null) {
                 TextButton(

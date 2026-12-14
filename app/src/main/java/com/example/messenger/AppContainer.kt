@@ -1,14 +1,19 @@
 package com.example.messenger
 
-import com.example.messenger.data.chat.MemoryChatLocalSource
+import android.content.Context
+import androidx.room.Room
+import com.example.messenger.data.local.MessengerDatabase
+import com.example.messenger.data.local.RoomChatLocalSource
 import com.example.messenger.data.chat.NetworkChatRepo
 import com.example.messenger.data.network.MemoryTokenProvider
 import com.example.messenger.data.network.NetworkClient
 import com.example.messenger.data.network.RemoteChatDataSource
 import com.example.messenger.domain.ChatRepo
+import com.example.messenger.data.local.migration.MIGRATION_1_2
 
 class AppContainer(
-    baseUrl: String = "http://10.0.2.2:8080/api/",
+    context: Context,
+    baseUrl: String = "http://localhost:8080/api/",
     enableNetworkLogging: Boolean = false
 ) {
 
@@ -26,7 +31,17 @@ class AppContainer(
         api = chatApi
     )
 
-    private val localChatSource = MemoryChatLocalSource()
+    private val database = Room.databaseBuilder(
+        context.applicationContext,
+        MessengerDatabase::class.java,
+        "messenger.db"
+    ).addMigrations(
+        MIGRATION_1_2
+    ).build()
+
+    private val localChatSource = RoomChatLocalSource(
+        chatDao = database.chatDao()
+    )
 
     val chatRepo: ChatRepo = NetworkChatRepo(
         remote = remoteChatSource,

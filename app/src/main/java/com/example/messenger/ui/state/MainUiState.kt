@@ -9,12 +9,15 @@ enum class MainContentState {
     CONTENT,
     EMPTY,
     EMPTY_SEARCH,
-    ERROR
+    ERROR,
+    OFFLINE
 }
 
 sealed interface MainResult {
 
     data object Loading : MainResult
+
+    data object Offline : MainResult
 
     data class Error(
         val error: NetworkError
@@ -23,7 +26,8 @@ sealed interface MainResult {
     data class Content(
         val snapshot: ChatSnapshot,
         val operation: MainOperationState =
-            MainOperationState.Idle
+            MainOperationState.Idle,
+        val isStale: Boolean = true
     ) : MainResult
 }
 
@@ -55,12 +59,15 @@ data class MainUiState(
         get() = when (val current = result) {
             is MainResult.Content -> current.snapshot.items
             MainResult.Loading,
+            MainResult.Offline,
             is MainResult.Error -> emptyList()
         }
 
     val contentState: MainContentState
         get() = when (val current = result) {
             MainResult.Loading -> MainContentState.LOADING
+
+            MainResult.Offline -> MainContentState.OFFLINE
 
             is MainResult.Error -> MainContentState.ERROR
 
@@ -81,6 +88,8 @@ data class MainUiState(
     val error: NetworkError?
         get() = when (val current = result) {
             MainResult.Loading -> null
+
+            MainResult.Offline -> NetworkError.Connection
 
             is MainResult.Error -> current.error
 

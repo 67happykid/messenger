@@ -122,8 +122,8 @@ class RemoteChatDataSource(
         }
     }
 
-    private suspend fun mapHttpError(
-        response: Response<ChatPageDto>
+    internal suspend fun mapHttpError(
+        response: Response<*>
     ): NetworkError {
         val errorCode = readErrorCode(response)
 
@@ -147,7 +147,7 @@ class RemoteChatDataSource(
     }
 
     private suspend fun readErrorCode(
-        response: Response<ChatPageDto>
+        response: Response<*>
     ): String? = withContext(Dispatchers.IO) {
         try {
             response.errorBody()?.use { body ->

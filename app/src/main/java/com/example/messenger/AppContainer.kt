@@ -6,15 +6,22 @@ import com.example.messenger.data.network.MemoryTokenProvider
 import com.example.messenger.data.network.NetworkClient
 import com.example.messenger.data.network.RemoteChatDataSource
 import com.example.messenger.domain.ChatRepo
+import com.example.messenger.data.chat.NetworkMessageRepo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class AppContainer(
-    baseUrl: String = "http://10.0.2.2:8080/api/",
-    enableNetworkLogging: Boolean = false
+    baseUrl: String = "http://127.0.0.1:8080/api/",
+    enableNetworkLogging: Boolean = false,
+    private val demoToken: String = "demo-token"
 ) {
 
     val tokens = MemoryTokenProvider(
-        initialToken = "demo-token"
+        initialToken = demoToken
     )
+
+    fun reauthorizeDemo() = tokens.update(demoToken)
 
     private val chatApi = NetworkClient.createChatApi(
         baseUrl = baseUrl,
@@ -24,6 +31,12 @@ class AppContainer(
 
     private val remoteChatSource = RemoteChatDataSource(
         api = chatApi
+    )
+
+    val messageRepo = NetworkMessageRepo(
+        chatApi,
+        remoteChatSource,
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
     )
 
     private val localChatSource = MemoryChatLocalSource()

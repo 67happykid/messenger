@@ -84,6 +84,7 @@ fun MainScreen(
     onRetryClick: () -> Unit = {},
     onLoadMoreClick: () -> Unit = {},
     onReauthorizeClick: () -> Unit = {},
+    syncContent: @Composable () -> Unit = {},
     headerLayout: MainHeaderLayout = MainHeaderLayout(),
     onHeaderLayoutChange: ((MainHeaderLayout) -> Unit)? = null,
     serverState: ServerUiState? = null,
@@ -321,6 +322,8 @@ fun MainScreen(
                                         onRefreshClick = onRetryClick,
                                         onReauthorizeClick = onReauthorizeClick
                                     )
+
+                                    syncContent()
 
                                     Box(
                                         modifier = Modifier

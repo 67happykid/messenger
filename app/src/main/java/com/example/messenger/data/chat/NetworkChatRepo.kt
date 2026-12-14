@@ -18,10 +18,9 @@ class NetworkChatRepo(
     private val remote: RemoteChatDataSource,
     private val local: ChatLocalSource,
     private val clock: Clock = Clock.systemUTC(),
-    private val pageSize: Int = 20
+    private val pageSize: Int = 20,
+    private val loadingMutex: Mutex = Mutex()
 ) : ChatRepo {
-
-    private val loadingMutex = Mutex()
 
     init {
         require(pageSize in 1..50)

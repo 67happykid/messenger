@@ -59,6 +59,8 @@ import com.example.messenger.data.settings.NotificationSettings
 import com.example.messenger.ui.screens.NotificationsScreen
 import com.example.messenger.ui.viewmodel.MainViewModel
 import com.example.messenger.domain.ChatRepo
+import com.example.messenger.background.ChatSyncScheduler
+import com.example.messenger.ui.components.ChatSyncPanel
 
 @Composable
 fun AppNavigation(
@@ -74,6 +76,7 @@ fun AppNavigation(
     onDynamicColorChange: (Boolean) -> Unit,
     userRepo: DemoUserRepo,
     chatRepo: ChatRepo,
+    chatSyncScheduler: ChatSyncScheduler,
     onChatReauthorize: () -> Unit,
     privacy: PrivacySettings,
     onShowOnlineStatusChange: (Boolean) -> Unit,
@@ -204,6 +207,7 @@ fun AppNavigation(
                             onSearchQueryChange = mainViewModel::updateSearchQuery,
                             onOnlyFavoritesChange = mainViewModel::updateOnlyFavorites,
                             onRetryClick = mainViewModel::loadData,
+                            syncContent = { ChatSyncPanel(scheduler = chatSyncScheduler) },
                             onLoadMoreClick = mainViewModel::loadNextPage,
                             onReauthorizeClick = {
                                 onChatReauthorize()

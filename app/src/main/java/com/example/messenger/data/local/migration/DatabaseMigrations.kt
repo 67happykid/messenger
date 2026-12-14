@@ -43,3 +43,27 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         }
     }
 }
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+
+    override fun migrate(
+        database: SupportSQLiteDatabase
+    ) {
+        database.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS sync_operations (
+                id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                pagesLoaded INTEGER NOT NULL,
+                chatsLoaded INTEGER NOT NULL,
+                attemptCount INTEGER NOT NULL,
+                createdAtMillis INTEGER NOT NULL,
+                startedAtMillis INTEGER,
+                finishedAtMillis INTEGER,
+                errorMessage TEXT,
+                PRIMARY KEY(id)
+            )
+            """.trimIndent()
+        )
+    }
+}

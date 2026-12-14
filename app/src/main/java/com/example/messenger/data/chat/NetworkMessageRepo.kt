@@ -18,14 +18,15 @@ import kotlinx.coroutines.launch
 import retrofit2.Response
 
 data class RemoteMessage(val sequence: Long, val message: ChatMessage)
-data class RemoteMessagePage(val messages: List<RemoteMessage>, val nextCursor: Long?)
+data class RemoteMessagePage(val messages: List<RemoteMessage>, val nextCursor: Long?, val generation: String? = null)
 data class QueuedMessage(val chatId: Int, val message: ChatMessage, val error: NetworkError? = null)
 
 class NetworkMessageRepo(
     private val api: ChatApi,
     private val remote: RemoteChatDataSource,
     scope: CoroutineScope,
-    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L }
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    startMemoryOutbox: Boolean = true
 ) {
     private val queue = MutableStateFlow<List<QueuedMessage>>(emptyList())
     val outbox = queue.asStateFlow()
@@ -34,7 +35,7 @@ class NetworkMessageRepo(
     private val retryAt = AtomicLong(Long.MIN_VALUE)
 
     init {
-        scope.launch {
+        if (startMemoryOutbox) scope.launch {
             while (true) {
                 for (entry in queue.value) {
                     if (entry.error == null) deliver(entry)
@@ -54,23 +55,29 @@ class NetworkMessageRepo(
         }
     }
 
-    suspend fun load(chatId: Int, before: Long? = null, after: Long? = null, query: String? = null):
+    suspend fun load(chatId: Int, before: Long? = null, after: Long? = null, query: String? = null, generation: String? = null):
             LoadResult<RemoteMessagePage> = request {
-        api.getMessages(chatId, before, after, query, if (after == null) 20 else 100)
+        api.getMessages(chatId, before, after, query, if (after == null) 20 else 100, generation)
     }.let { result ->
         when (result) {
             is LoadResult.Failure -> result
             is LoadResult.Success -> LoadResult.Success(
-                RemoteMessagePage(result.value.items.map { it.toDomain() }, result.value.nextCursor)
+                RemoteMessagePage(result.value.items.map { it.toDomain() }, result.value.nextCursor, result.value.generation)
             )
         }
     }
 
+    suspend fun sendNow(chatId: Int, message: ChatMessage): LoadResult<RemoteMessage> =
+        when (val result = request { api.sendMessage(chatId, SendMessageDto(message.id, message.text)) }) {
+            is LoadResult.Success -> LoadResult.Success(result.value.toDomain())
+            is LoadResult.Failure -> result
+        }
+
     private suspend fun deliver(entry: QueuedMessage) {
         val message = entry.message
-        when (val result = request { api.sendMessage(entry.chatId, SendMessageDto(message.id, message.text)) }) {
+        when (val result = sendNow(entry.chatId, message)) {
             is LoadResult.Success -> {
-                val confirmed = result.value.toDomain()
+                val confirmed = result.value
                 delivered.update { it + (entry.chatId to (it[entry.chatId].orEmpty() + confirmed)) }
                 queue.update { entries -> entries.filterNot { it.message.id == message.id } }
             }

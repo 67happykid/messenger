@@ -14,6 +14,9 @@ data class PrivateMessagesUiState(
     val loadFailed: Boolean = false,
     val loadError: NetworkError? = null,
     val searchError: NetworkError? = null,
+    val isRefreshing: Boolean = false,
+    val lastSyncMillis: Long? = null,
+    val syncError: NetworkError? = null,
     val pendingIds: Set<String> = emptySet(),
     val failedIds: Set<String> = emptySet()
 )

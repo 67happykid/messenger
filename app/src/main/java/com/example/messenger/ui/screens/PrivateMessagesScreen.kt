@@ -31,9 +31,11 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
+import com.example.messenger.domain.NetworkError
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -54,7 +56,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.ui.text.style.TextAlign
 import com.example.messenger.ui.theme.AppTheme
 import com.example.messenger.ui.viewmodel.PrivateMessagesViewModel
 
@@ -81,7 +84,7 @@ fun PrivateMessagesScreen(
             val messageCount = state.messages.size
             val layout = listState.layoutInfo
             val atOldestMessage =
-                state.searchQuery.isBlank() && state.hasMoreMessages && !state.isLoadingMessages && !state.loadFailed &&
+                state.searchQuery.isBlank() && !state.isRefreshing && state.hasMoreMessages && !state.isLoadingMessages && !state.loadFailed &&
                         messageCount > 0 && layout.totalItemsCount == messageCount &&
                         layout.visibleItemsInfo.any {
                             messageCount - 1 - it.index <= HISTORY_PREFETCH_DISTANCE
@@ -224,12 +227,12 @@ fun PrivateMessagesScreen(
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
-                    Box(
+                    IconButton (
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(AppTheme.colors.layoutBackground)
-                            .clickable { onCallClick() }
+                            .background(AppTheme.colors.layoutBackground),
+                        onClick = onCallClick
                     ) {
                         Icon(
                             imageVector = Icons.Default.Call,
@@ -242,12 +245,12 @@ fun PrivateMessagesScreen(
                     }
                     Spacer(modifier = Modifier.width(4.dp))
 
-                    Box(
+                    IconButton (
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(AppTheme.colors.layoutBackground)
-                            .clickable { onVideocallClick() }
+                            .background(AppTheme.colors.layoutBackground),
+                        onClick = onVideocallClick
                     ) {
                         Icon(
                             imageVector = Icons.Default.Videocam,
@@ -256,6 +259,21 @@ fun PrivateMessagesScreen(
                             modifier = Modifier
                                 .padding(horizontal = 6.dp, vertical = 6.dp)
                                 .size(24.dp)
+                        )
+                    }
+                    IconButton(
+                        enabled = !state.isRefreshing,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(AppTheme.colors.layoutBackground),
+                        onClick = viewModel::refreshMessages
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Settings",
+                            tint = AppTheme.colors.textColor,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                     val ctx = LocalContext.current
@@ -278,6 +296,35 @@ fun PrivateMessagesScreen(
                         )
                     }
                 }
+            }
+            val lastSync = state.lastSyncMillis
+            val cacheStale = lastSync != null &&
+                    System.currentTimeMillis() - lastSync >= PrivateMessagesViewModel.CACHE_TTL_MS
+            val offline = state.syncError.isConnectionProblem()
+            if (offline && lastSync == null && state.messages.isEmpty()) {
+                Text("Нет сети, история ещё не загружена", color = AppTheme.colors.textColor,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(AppTheme.colors.layoutBackground)
+                        .padding(vertical = 8.dp)
+                )
+            } else if (offline || cacheStale) {
+                Text("История переписки могла устареть", color = AppTheme.colors.textColor,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(AppTheme.colors.layoutBackground)
+                        .padding(vertical = 8.dp)
+                )
+            }
+            val retry = when {
+                isSearching && state.searchError.isConnectionProblem() -> viewModel::retrySearch
+                !isSearching && state.loadError.isConnectionProblem() -> viewModel::loadMoreMessages
+                offline -> viewModel::refreshMessages
+                else -> null
             }
             Box(
                 modifier = Modifier
@@ -365,18 +412,11 @@ fun PrivateMessagesScreen(
                         }
                     }
                 }
-                if (isSearching && state.searchError != null) {
+                if (retry != null && !state.isRefreshing && !state.isLoadingMessages) {
                     FilledTonalButton(
-                        onClick = viewModel::retrySearch,
+                        onClick = retry,
                         modifier = Modifier.align(Alignment.TopCenter)
-                    ) { Text(viewModel.errorLabel(state.searchError) + " · Повторить") }
-                } else if (!isSearching && state.loadFailed) {
-                    FilledTonalButton(
-                        onClick = viewModel::loadMoreMessages,
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    ) {
-                        Text(viewModel.errorLabel(state.loadError) + " · Повторить")
-                    }
+                    ) { Text("Повторить") }
                 } else if (!isSearching && state.isLoadingMessages) {
                     Text(
                         text = "Загрузка сообщений…",
@@ -452,3 +492,6 @@ fun PrivateMessagesScreen(
         }
     }
 }
+
+private fun NetworkError?.isConnectionProblem(): Boolean =
+    this == NetworkError.Connection || this == NetworkError.Timeout

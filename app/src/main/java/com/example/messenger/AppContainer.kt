@@ -1,5 +1,8 @@
 package com.example.messenger
 
+import android.content.Context
+import com.example.messenger.data.chat.OfflineMessageRepo
+import com.example.messenger.data.local.openMessengerDatabase
 import com.example.messenger.data.chat.MemoryChatLocalSource
 import com.example.messenger.data.chat.NetworkChatRepo
 import com.example.messenger.data.network.MemoryTokenProvider
@@ -12,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 class AppContainer(
+    context: Context,
     baseUrl: String = "http://127.0.0.1:8080/api/",
     enableNetworkLogging: Boolean = false,
     private val demoToken: String = "demo-token"
@@ -33,10 +37,12 @@ class AppContainer(
         api = chatApi
     )
 
-    val messageRepo = NetworkMessageRepo(
-        chatApi,
-        remoteChatSource,
-        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val database = openMessengerDatabase(context, peerDemo = demoToken == "demo-peer-token")
+    private val messageScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val messageRepo = OfflineMessageRepo(
+        database,
+        NetworkMessageRepo(chatApi, remoteChatSource, messageScope, startMemoryOutbox = false),
+        messageScope
     )
 
     private val localChatSource = MemoryChatLocalSource()

@@ -15,7 +15,8 @@ data class MessageDto(
 @Serializable
 data class MessagePageDto(
     val items: List<MessageDto>,
-    @SerialName("next_cursor") val nextCursor: Long? = null
+    @SerialName("next_cursor") val nextCursor: Long? = null,
+    val generation: String? = null
 )
 
 @Serializable

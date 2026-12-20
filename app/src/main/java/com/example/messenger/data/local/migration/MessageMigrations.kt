@@ -72,3 +72,21 @@ internal class LegacyMessages(private val file: File) : RoomDatabase.Callback() 
         }
     }
 }
+
+val MESSAGE_MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE messages ADD COLUMN attemptCount INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE messages ADD COLUMN uncertain INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE messages ADD COLUMN retryAfter INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            """CREATE TABLE message_notices (
+                chatId INTEGER NOT NULL,
+                id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                posted INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chatId, id),
+                FOREIGN KEY(chatId, id) REFERENCES messages(chatId, id) ON DELETE CASCADE
+            )"""
+        )
+    }
+}

@@ -77,7 +77,7 @@ class SettingsRepo(
                     messages = preferences[Keys.notifyMessages] ?: true,
                     mentions = preferences[Keys.notifyMentions] ?: true,
                     calls = preferences[Keys.notifyCalls] ?: true,
-                    showPreview = preferences[Keys.showNotificationPreview] ?: false
+                    showPreview = preferences[Keys.showNotificationPreview] ?: true
                 )
             )
         }

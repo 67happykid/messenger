@@ -1,26 +1,28 @@
 package com.example.messenger
 
 import android.content.Intent
+import android.Manifest
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.messenger.background.CHAT_ID
+import com.example.messenger.background.OPEN_CHAT
+import com.example.messenger.background.PROFILE
+import kotlinx.coroutines.launch
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.example.messenger.ui.screens.MainScreen
 import com.example.messenger.ui.theme.MessengerTheme
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.tooling.preview.Preview
-import com.example.messenger.ui.screens.ErrorScreen
 import com.example.messenger.ui.screens.LoadingScreen
-import com.example.messenger.ui.screens.ServerScreen
-import kotlin.random.Random
 import android.widget.Toast
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.messenger.ui.navigation.AppNavigation
 import com.example.messenger.ui.theme.ThemeMod
-import kotlinx.coroutines.selects.select
 import com.example.messenger.data.settings.SettingsRepo
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,6 +31,11 @@ import com.example.messenger.ui.settings.AppSettingsViewModel
 import com.example.messenger.data.user.DemoUserRepo
 
 class MainActivity : ComponentActivity() {
+
+    private var notificationChatId by mutableStateOf<Int?>(null)
+    private val requestNotifications = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {}
 
     private var inviteToken by mutableStateOf<String?>(null)
 
@@ -44,6 +51,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         handleIntent(intent)
+        val prefs = getSharedPreferences("message_notifications", MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked", false)) {
+            prefs.edit().putBoolean("asked", true).apply()
+            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                (application as MessengerApplication).container.pollOtherChats()
+            }
+        }
 
         setContent {
             val settingsViewModel: AppSettingsViewModel = viewModel(
@@ -90,6 +107,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 AppNavigation(
                     inviteToken = inviteToken,
+                    notificationChatId = notificationChatId,
+                    onNotificationHandled = { notificationChatId = null },
                     headerLayout = settings.mainHeaderLayout,
                     onHeaderLayoutChange = settingsViewModel::setMainHeaderLayout,
 
@@ -148,6 +167,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == OPEN_CHAT &&
+            intent.getStringExtra(PROFILE) == (application as MessengerApplication).container.scheduler.profile
+        ) {
+            notificationChatId = intent.getIntExtra(CHAT_ID, -1).takeIf { it > 0 }
+            intent.removeExtra(CHAT_ID)
+        }
         if (intent?.action == Intent.ACTION_VIEW) {
             val data = intent.data
             if (data != null && data.scheme == "messenger" && data.host == "invite") {

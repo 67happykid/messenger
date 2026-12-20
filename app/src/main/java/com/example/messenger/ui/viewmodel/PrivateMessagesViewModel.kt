@@ -24,13 +24,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class PrivateMessagesViewModel(
-    private val chatId: Int,
+    val chatId: Int,
     private val repository: OfflineMessageRepo,
     private val reauthorize: () -> Unit
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(PrivateMessagesUiState())
     val uiState = _uiState.asStateFlow()
     private val searchRetry = MutableStateFlow(0)
+    var visible = false
     private var runningPage = false
     private var runningSync = false
 
@@ -50,7 +51,11 @@ class PrivateMessagesViewModel(
                                 rows.filter { it.text.contains(query, ignoreCase = true) }
                                     .map { it.toDomain() }.sortedBy { it.cursor }
                             },
-                            pendingIds = rows.filter { it.status == "pending" }.mapTo(mutableSetOf()) { it.id },
+                            pendingIds = rows.filter { it.status == "pending" || it.status == "sending" }
+                                .mapTo(mutableSetOf()) { it.id },
+                            cancellableIds = rows.filter {
+                                it.isFromMe && !it.uncertain && (it.status == "pending" || it.status == "failed")
+                            }.mapTo(mutableSetOf()) { it.id },
                             failedIds = rows.filter { it.status == "failed" }.mapTo(mutableSetOf()) { it.id },
                             lastSyncMillis = snapshot?.thread?.lastSyncMillis,
                             hasMoreMessages = snapshot?.thread?.beforeCursor != null
@@ -70,7 +75,7 @@ class PrivateMessagesViewModel(
         viewModelScope.launch {
             while (true) {
                 delay(POLL_INTERVAL_MS)
-                if (_uiState.value.syncError != NetworkError.Unauthorized) {
+                if (visible && _uiState.value.syncError != NetworkError.Unauthorized) {
                     sync()
                 }
             }
@@ -129,6 +134,10 @@ class PrivateMessagesViewModel(
         repository.enqueue(chatId, ChatMessage(text = text))
         _uiState.update { it.copy(messageQuery = "") }
         return true
+    }
+
+    fun cancelSend(messageId: String) {
+        viewModelScope.launch { repository.cancel(chatId, messageId) }
     }
 
     fun retrySend(messageId: String) {

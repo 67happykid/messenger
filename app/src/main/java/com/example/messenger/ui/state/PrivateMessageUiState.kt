@@ -18,5 +18,6 @@ data class PrivateMessagesUiState(
     val lastSyncMillis: Long? = null,
     val syncError: NetworkError? = null,
     val pendingIds: Set<String> = emptySet(),
+    val cancellableIds: Set<String> = emptySet(),
     val failedIds: Set<String> = emptySet()
 )

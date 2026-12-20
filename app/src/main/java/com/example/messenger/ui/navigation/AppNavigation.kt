@@ -81,7 +81,9 @@ fun AppNavigation(
     sound: SoundSettings,
     onSoundChange: (SoundChange) -> Unit,
     notifications: NotificationSettings,
-    onNotificationOptionChange: (NotificationOption, Boolean) -> Unit
+    onNotificationOptionChange: (NotificationOption, Boolean) -> Unit,
+    notificationChatId: Int? = null,
+    onNotificationHandled: () -> Unit = {}
 ) {
     val backStack = rememberNavBackStack(MainRoute)
     val serverViewModel: ServerViewModel = viewModel()
@@ -126,6 +128,13 @@ fun AppNavigation(
             while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
             if (route != MainRoute) backStack.add(route)
         }
+    }
+
+    LaunchedEffect(notificationChatId) {
+        val chatId = notificationChatId ?: return@LaunchedEffect
+        selectTab(MainTab.HOME)
+        backStack.add(PrivateChatRoute(chatId))
+        onNotificationHandled()
     }
 
     val selectedTab = when (backStack.getOrNull(1)) {

@@ -43,3 +43,51 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         }
     }
 }
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+
+    override fun migrate(
+        database: SupportSQLiteDatabase
+    ) {
+        database.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS sync_operations (
+                id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                pagesLoaded INTEGER NOT NULL,
+                chatsLoaded INTEGER NOT NULL,
+                attemptCount INTEGER NOT NULL,
+                createdAtMillis INTEGER NOT NULL,
+                startedAtMillis INTEGER,
+                finishedAtMillis INTEGER,
+                errorMessage TEXT,
+                PRIMARY KEY(id)
+            )
+            """.trimIndent()
+        )
+    }
+}
+
+internal fun messengerMigrations(
+    legacy: LegacyMessages
+): Array<Migration> = arrayOf(
+    MIGRATION_1_2,
+    MIGRATION_2_3,
+    messageMigration2To4(legacy),
+    messageMigration3To5(legacy),
+    MIGRATION_4_5
+)
+
+internal fun messageMigration3To5(
+    legacy: LegacyMessages
+) = object : Migration(3, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        messageMigration2To4(legacy).migrate(db)
+    }
+}
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_2_3.migrate(db)
+    }
+}

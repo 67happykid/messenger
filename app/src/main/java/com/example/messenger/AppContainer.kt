@@ -9,9 +9,9 @@ import com.example.messenger.domain.NetworkError
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.messenger.data.chat.MessageOutbox
-import com.example.messenger.data.chat.OfflineMessageRepo
 import com.example.messenger.data.local.openMessengerDatabase
-import com.example.messenger.data.chat.MemoryChatLocalSource
+import com.example.messenger.data.chat.OfflineMessageRepo
+import com.example.messenger.data.local.RoomChatLocalSource
 import com.example.messenger.data.chat.NetworkChatRepo
 import com.example.messenger.data.network.MemoryTokenProvider
 import com.example.messenger.data.network.NetworkClient
@@ -22,6 +22,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import com.example.messenger.data.chat.MessageLocks
+import com.example.messenger.data.sync.ChatSyncRepo
+import kotlinx.coroutines.sync.Mutex
+import com.example.messenger.background.ChatSyncScheduler
 
 class AppContainer(
     context: Context,
@@ -93,11 +96,30 @@ class AppContainer(
         }
     }
 
-    private val localChatSource = MemoryChatLocalSource()
+    val syncOperationDao = database.syncOperationDao()
+
+    private val localChatSource = RoomChatLocalSource(
+        chatDao = database.chatDao()
+    )
+
+    private val chatLoadingMutex = Mutex()
 
     val chatRepo: ChatRepo = NetworkChatRepo(
         remote = remoteChatSource,
         local = localChatSource,
+        pageSize = 2,
+        loadingMutex = chatLoadingMutex
+    )
+
+    val chatSyncRepo = ChatSyncRepo(
+        remote = remoteChatSource,
+        local = localChatSource,
+        loadingMutex = chatLoadingMutex,
         pageSize = 2
+    )
+
+    val chatSyncScheduler = ChatSyncScheduler(
+        context = context.applicationContext,
+        operationDao = syncOperationDao
     )
 }

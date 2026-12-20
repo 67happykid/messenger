@@ -54,7 +54,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalButton
 import com.example.messenger.ui.theme.AppTheme
 import com.example.messenger.ui.viewmodel.PrivateMessagesViewModel
 

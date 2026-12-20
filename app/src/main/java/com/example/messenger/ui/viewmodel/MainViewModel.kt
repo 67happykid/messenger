@@ -34,15 +34,20 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.time.TimeSource
+import com.example.messenger.domain.ChatCachePolicy
+import java.time.Clock
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 private class MainSearchSession(
     val params: ChatSearchParams,
-    val scope: CoroutineScope
+    val scope: CoroutineScope,
+    var automaticRefreshAttempted: Boolean = false
 ) {
     var snapshot: ChatSnapshot? = null
 
     val operation = MutableStateFlow<MainOperationState>(
-        MainOperationState.Refreshing
+        MainOperationState.Idle,
     )
 
     var operationJob: Job? = null
@@ -52,7 +57,9 @@ private class MainSearchSession(
 class MainViewModel(
     private val chatRepo: ChatRepo,
     private val favoriteChatsRepo: DemoFavoriteChatsRepo =
-        DemoFavoriteChatsRepo()
+        DemoFavoriteChatsRepo(),
+    private val clock: Clock = Clock.systemUTC(),
+    private val cachePolicy: ChatCachePolicy = ChatCachePolicy()
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -63,6 +70,13 @@ class MainViewModel(
 
     private var activeSession: MainSearchSession? = null
     private var retryTimerJob: Job? = null
+
+    private fun observeTime(): Flow<Long> = flow {
+        while (true) {
+            emit(clock.millis())
+            delay(1000L)
+        }
+    }
 
     private val normalizedQuery = searchQuery
         .map { query -> normalizeQuery(query) }
@@ -184,7 +198,7 @@ class MainViewModel(
 
     private suspend fun observeSearch(
         params: ChatSearchParams
-    ):Unit = coroutineScope {
+    ): Unit = coroutineScope {
 
         val session = MainSearchSession(
             params = params,
@@ -202,8 +216,9 @@ class MainViewModel(
             launch {
                 combine(
                     chatRepo.observe(params),
-                    session.operation
-                ) { snapshot, operation ->
+                    session.operation,
+                    observeTime()
+                ) { snapshot, operation, nowMillis ->
 
                     session.snapshot = snapshot
 
@@ -211,8 +226,17 @@ class MainViewModel(
                         snapshot != null -> {
                             MainResult.Content(
                                 snapshot = snapshot,
-                                operation = operation
+                                operation = operation,
+                                isStale = cachePolicy.isStale(
+                                    snapshot = snapshot,
+                                    nowMillis = nowMillis
+                                )
                             )
+                        }
+
+                        operation is MainOperationState.RefreshError &&
+                                operation.error == NetworkError.Connection -> {
+                            MainResult.Offline
                         }
 
                         operation is MainOperationState.RefreshError -> {
@@ -231,10 +255,29 @@ class MainViewModel(
                     )
                 }.collect { state ->
                     searchState.value = state
+
+                    val content = state.result as? MainResult.Content
+
+                    if (content != null && !content.isStale) {
+                        session.automaticRefreshAttempted = false
+                    }
+
+                    val needsRefresh =
+                        content == null || content.isStale
+
+                    val requestIsRunning =
+                        session.operationJob?.isActive == true
+
+                    if (
+                        needsRefresh &&
+                        !session.automaticRefreshAttempted &&
+                        !requestIsRunning
+                    ) {
+                        session.automaticRefreshAttempted = true
+                        refresh(session)
+                    }
                 }
             }
-
-            refresh(session)
 
             awaitCancellation()
         } finally {

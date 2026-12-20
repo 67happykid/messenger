@@ -1,7 +1,6 @@
 package com.example.messenger.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.messenger.data.chat.OfflineMessageRepo
 import com.example.messenger.data.local.mapper.toDomain
@@ -22,12 +21,25 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.example.messenger.data.network.DemoSession
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
+import dagger.hilt.android.lifecycle.HiltViewModel
 
-class PrivateMessagesViewModel(
-    private val chatId: Int,
+@HiltViewModel(
+    assistedFactory = PrivateMessagesViewModel.Factory::class
+)
+class PrivateMessagesViewModel @AssistedInject constructor(
+    @Assisted private val chatId: Int,
     private val repository: OfflineMessageRepo,
-    private val reauthorize: () -> Unit
+    private val demoSession: DemoSession
 ) : ViewModel() {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(chatId: Int): PrivateMessagesViewModel
+    }
     private val _uiState = MutableStateFlow(PrivateMessagesUiState())
     val uiState = _uiState.asStateFlow()
     private val searchRetry = MutableStateFlow(0)
@@ -81,7 +93,7 @@ class PrivateMessagesViewModel(
 
     private fun sync(retryPaging: Boolean = false) {
         if (runningSync || runningPage) return
-        if (_uiState.value.syncError == NetworkError.Unauthorized) reauthorize()
+        if (_uiState.value.syncError == NetworkError.Unauthorized) demoSession.reauthorize()
         runningSync = true
         _uiState.update { it.copy(isRefreshing = true) }
         viewModelScope.launch {
@@ -105,7 +117,7 @@ class PrivateMessagesViewModel(
     fun loadMoreMessages() {
         val state = _uiState.value
         if (runningPage || runningSync || !state.hasMoreMessages) return
-        if (state.loadError == NetworkError.Unauthorized) reauthorize()
+        if (state.loadError == NetworkError.Unauthorized) demoSession.reauthorize()
         runningPage = true
         _uiState.update { it.copy(isLoadingMessages = true, loadError = null, loadFailed = false) }
         viewModelScope.launch {
@@ -132,7 +144,7 @@ class PrivateMessagesViewModel(
     }
 
     fun retrySend(messageId: String) {
-        reauthorize()
+        demoSession.reauthorize()
         viewModelScope.launch { repository.retry(chatId, messageId) }
     }
 
@@ -145,7 +157,7 @@ class PrivateMessagesViewModel(
     }
 
     fun retrySearch() {
-        if (_uiState.value.searchError == NetworkError.Unauthorized) reauthorize()
+        if (_uiState.value.searchError == NetworkError.Unauthorized) demoSession.reauthorize()
         searchRetry.update { it + 1 }
     }
 
@@ -179,14 +191,5 @@ class PrivateMessagesViewModel(
     companion object {
         const val CACHE_TTL_MS = 60_000L
         private const val POLL_INTERVAL_MS = 3_000L
-
-        fun factory(chatId: Int, repository: OfflineMessageRepo, reauthorize: () -> Unit): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    require(modelClass == PrivateMessagesViewModel::class.java)
-                    @Suppress("UNCHECKED_CAST")
-                    return PrivateMessagesViewModel(chatId, repository, reauthorize) as T
-                }
-            }
     }
 }

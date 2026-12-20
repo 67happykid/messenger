@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.example.messenger.MessengerApplication
 import com.example.messenger.data.local.entity.SyncOperationEntity
 import com.example.messenger.domain.LoadResult
 import com.example.messenger.domain.NetworkError
@@ -13,16 +12,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.hilt.work.HiltWorker
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
+import com.example.messenger.data.local.dao.SyncOperationDao
+import com.example.messenger.data.sync.ChatSyncRepo
+import kotlin.time.Duration.Companion.minutes
 
-class ChatSyncWorker(
-    appContext: Context,
-    params: WorkerParameters
+@HiltWorker
+class ChatSyncWorker @AssistedInject constructor(
+    @Assisted appContext: Context,
+    @Assisted params: WorkerParameters,
+    private val operationDao: SyncOperationDao,
+    private val chatSyncRepo: ChatSyncRepo
 ) : CoroutineWorker(appContext, params) {
-
-    private val container =
-        (appContext.applicationContext as MessengerApplication).container
-
-    private val operationDao = container.syncOperationDao
 
     override suspend fun doWork(): Result {
         val operationId = id.toString()
@@ -67,8 +70,8 @@ class ChatSyncWorker(
         }
 
         return try {
-            val syncResult = withTimeoutOrNull(ATTEMPT_TIMEOUT_MILLIS) {
-                container.chatSyncRepo.synchronize { pages, chats ->
+            val syncResult = withTimeoutOrNull(ATTEMPT_TIMEOUT) {
+                chatSyncRepo.synchronize { pages, chats ->
                     currentCoroutineContext().ensureActive()
 
                     val rows = operationDao.updateProgress(
@@ -226,6 +229,6 @@ class ChatSyncWorker(
 
         private const val TAG = "ChatSyncWorker"
         private const val MAX_ATTEMPTS = 3
-        private const val ATTEMPT_TIMEOUT_MILLIS = 120_000L
+        private val ATTEMPT_TIMEOUT = 2.minutes
     }
 }

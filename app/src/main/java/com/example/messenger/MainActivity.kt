@@ -27,8 +27,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.messenger.ui.settings.AppSettingsViewModel
 import com.example.messenger.data.user.DemoUserRepo
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import com.example.messenger.background.ChatSyncScheduler
+import com.example.messenger.data.network.DemoSession
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var chatSyncScheduler: ChatSyncScheduler
+
+    @Inject
+    lateinit var demoSession: DemoSession
 
     private var inviteToken by mutableStateOf<String?>(null)
 
@@ -100,9 +111,8 @@ class MainActivity : ComponentActivity() {
                     onDynamicColorChange = settingsViewModel::setDynamicColor,
 
                     userRepo = userRepo,
-                    chatRepo = (application as MessengerApplication).container.chatRepo,
-                    chatSyncScheduler = (application as MessengerApplication).container.chatSyncScheduler,
-                    onChatReauthorize = (application as MessengerApplication).container::reauthorizeDemo,
+                    chatSyncScheduler = chatSyncScheduler,
+                    onChatReauthorize = demoSession::reauthorize,
 
                     privacy = settings.privacy,
                     onShowOnlineStatusChange = settingsViewModel::setShowOnlineStatus,

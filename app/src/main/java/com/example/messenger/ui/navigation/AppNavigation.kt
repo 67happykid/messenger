@@ -61,6 +61,8 @@ import com.example.messenger.ui.viewmodel.MainViewModel
 import com.example.messenger.domain.ChatRepo
 import com.example.messenger.background.ChatSyncScheduler
 import com.example.messenger.ui.components.ChatSyncPanel
+import com.example.messenger.domain.usecase.ObserveChatSearchParamsUseCase
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 
 @Composable
 fun AppNavigation(
@@ -75,7 +77,6 @@ fun AppNavigation(
     dynamicColor: Boolean,
     onDynamicColorChange: (Boolean) -> Unit,
     userRepo: DemoUserRepo,
-    chatRepo: ChatRepo,
     chatSyncScheduler: ChatSyncScheduler,
     onChatReauthorize: () -> Unit,
     privacy: PrivacySettings,
@@ -194,9 +195,7 @@ fun AppNavigation(
                     entry<MainRoute> {
                         val context = LocalContext.current
 
-                        val mainViewModel: MainViewModel = viewModel(
-                            factory = MainViewModel.factory(chatRepo)
-                        )
+                        val mainViewModel: MainViewModel = hiltViewModel()
 
                         val mainState by mainViewModel.uiState
                             .collectAsStateWithLifecycle()

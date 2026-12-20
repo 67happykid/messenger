@@ -1,16 +1,24 @@
 package com.example.messenger
 
 import android.app.Application
-import android.content.pm.ApplicationInfo
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
+import com.example.messenger.data.chat.OfflineMessageRepo
+import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 
-class MessengerApplication : Application() {
+@HiltAndroidApp
+class MessengerApplication : Application(),
+    Configuration.Provider {
 
-    val container: AppContainer by lazy {
-        AppContainer(
-            context = this,
-            enableNetworkLogging =
-                (applicationInfo.flags and
-                        ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        )
-    }
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var messageRepo: OfflineMessageRepo
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .build()
 }

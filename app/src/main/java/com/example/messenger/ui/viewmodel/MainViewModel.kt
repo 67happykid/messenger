@@ -1,11 +1,8 @@
 package com.example.messenger.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.messenger.data.chat.DemoFavoriteChatsRepo
+import com.example.messenger.domain.usecase.ObserveChatSearchParamsUseCase
 import com.example.messenger.domain.ChatRepo
 import com.example.messenger.domain.ChatSearchParams
 import com.example.messenger.domain.ChatSnapshot
@@ -38,6 +35,8 @@ import com.example.messenger.domain.ChatCachePolicy
 import java.time.Clock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 
 private class MainSearchSession(
     val params: ChatSearchParams,
@@ -54,10 +53,10 @@ private class MainSearchSession(
 }
 
 @OptIn(FlowPreview::class)
-class MainViewModel(
+@HiltViewModel
+class MainViewModel @Inject constructor(
     private val chatRepo: ChatRepo,
-    private val favoriteChatsRepo: DemoFavoriteChatsRepo =
-        DemoFavoriteChatsRepo(),
+    private val observeChatSearchParams: ObserveChatSearchParamsUseCase,
     private val clock: Clock = Clock.systemUTC(),
     private val cachePolicy: ChatCachePolicy = ChatCachePolicy()
 ) : ViewModel() {
@@ -116,27 +115,12 @@ class MainViewModel(
 
     init {
         viewModelScope.launch {
-            val favoriteIds =
-                favoriteChatsRepo.loadFavoriteChatIds()
-
-            combine(
+            observeChatSearchParams(
                 normalizedQuery,
                 onlyFavorites
-            ) { query, favorites ->
-
-                ChatSearchParams(
-                    query = query,
-                    favoriteIds = if (favorites) {
-                        favoriteIds
-                    } else {
-                        null
-                    }
-                )
+            ).collectLatest { params ->
+                observeSearch(params)
             }
-                .distinctUntilChanged()
-                .collectLatest { params ->
-                    observeSearch(params)
-                }
         }
     }
 
@@ -382,17 +366,5 @@ class MainViewModel(
         query: String
     ): String {
         return query.trim().lowercase(Locale.ROOT)
-    }
-
-    companion object {
-        fun factory(
-            chatRepo: ChatRepo
-        ): ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                MainViewModel(
-                    chatRepo = chatRepo
-                )
-            }
-        }
     }
 }

@@ -276,7 +276,8 @@ fun AppNavigation(
                     entry<PrivateChatRoute> { route ->
                         PrivateChatNavigation(
                             inviteToken = null,
-                            chatTitle = "User Name ${route.chatId}",
+                            chatId = route.chatId,
+                            chatTitle = "Чат ${route.chatId}",
                             onChatBackClick = goBack
                         )
                     }

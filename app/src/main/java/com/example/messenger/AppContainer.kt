@@ -1,6 +1,10 @@
 package com.example.messenger
 
 import android.content.Context
+import com.example.messenger.data.chat.NetworkMessageRepo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import androidx.room.Room
 import com.example.messenger.data.local.MessengerDatabase
 import com.example.messenger.data.local.RoomChatLocalSource
@@ -18,12 +22,15 @@ import com.example.messenger.background.ChatSyncScheduler
 class AppContainer(
     context: Context,
     baseUrl: String = "http://localhost:8080/api/",
-    enableNetworkLogging: Boolean = false
+    enableNetworkLogging: Boolean = false,
+    private val demoToken: String = "demo-token"
 ) {
 
     val tokens = MemoryTokenProvider(
-        initialToken = "demo-token"
+        initialToken = demoToken
     )
+
+    fun reauthorizeDemo() = tokens.update(demoToken)
 
     private val chatApi = NetworkClient.createChatApi(
         baseUrl = baseUrl,
@@ -33,6 +40,12 @@ class AppContainer(
 
     private val remoteChatSource = RemoteChatDataSource(
         api = chatApi
+    )
+
+    val messageRepo = NetworkMessageRepo(
+        chatApi,
+        remoteChatSource,
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
     )
 
     private val database = Room.databaseBuilder(

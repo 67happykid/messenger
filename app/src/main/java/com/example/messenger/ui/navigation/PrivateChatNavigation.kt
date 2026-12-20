@@ -12,6 +12,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.messenger.MessengerApplication
+import com.example.messenger.ui.viewmodel.PrivateMessagesViewModel
 import com.example.messenger.ui.screens.CallScreen
 import com.example.messenger.ui.screens.PrivateMessagesScreen
 
@@ -23,9 +27,16 @@ enum class Screen {
 @Composable
 fun PrivateChatNavigation(
     inviteToken: String?,
+    chatId: Int,
     chatTitle: String,
     onChatBackClick: () -> Unit
 ) {
+    val container = (LocalContext.current.applicationContext as MessengerApplication).container
+    val messagesViewModel: PrivateMessagesViewModel = viewModel(
+        key = "private-chat-$chatId",
+        factory = PrivateMessagesViewModel.factory(chatId,
+            container.messageRepo, container::reauthorizeDemo)
+    )
     val startScreen = if (inviteToken != null && inviteToken.take(4) == "call")
         Screen.VoiceScreen
     else Screen.MessageScreen
@@ -50,6 +61,7 @@ fun PrivateChatNavigation(
     ) { targetScreen ->
         when (targetScreen) {
             Screen.MessageScreen -> PrivateMessagesScreen(
+                viewModel = messagesViewModel,
                 chatTitle = chatTitle,
                 onBackClick = onChatBackClick,
                 onCallClick = { currentScreen = Screen.VoiceScreen },

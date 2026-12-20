@@ -7,8 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.messenger.data.local.MessengerDatabase
 import com.example.messenger.data.local.migration.LegacyMessages
-import com.example.messenger.data.local.migration.MIGRATION_1_2
-import com.example.messenger.data.local.migration.messageMigration2To4
+import com.example.messenger.data.local.migration.messengerMigrations
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,7 +30,7 @@ class MessageStorageMigrationTest {
     }
 
     @Test
-    fun migrate1To2To4_preservesChatAndNormalizesTitleWithoutLegacyFile() {
+    fun migrate1To5_preservesChatAndNormalizesTitleWithoutLegacyFile() {
         createChatDatabase(version = 1)
         openAndCheck { db ->
             checkChat(db)
@@ -40,7 +39,7 @@ class MessageStorageMigrationTest {
     }
 
     @Test
-    fun migrate2To4_preservesChatAndImportsLegacyV2OnlyOnce() {
+    fun migrate2To5_preservesChatAndImportsLegacyV2OnlyOnce() {
         createChatDatabase(version = 2)
         createLegacyMessages(version = 2)
         openAndCheck { db ->
@@ -67,12 +66,12 @@ class MessageStorageMigrationTest {
     private fun openAndCheck(check: (SupportSQLiteDatabase) -> Unit) {
         val legacy = LegacyMessages(context.getDatabasePath(source))
         val room = Room.databaseBuilder(context, MessengerDatabase::class.java, target)
-            .addMigrations(MIGRATION_1_2, messageMigration2To4(legacy))
+            .addMigrations(*messengerMigrations(legacy))
             .addCallback(legacy)
             .build()
         try {
             val db = room.openHelper.writableDatabase
-            assertEquals(4, db.version)
+            assertEquals(5, db.version)
             db.query("PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }
             check(db)
         } finally {

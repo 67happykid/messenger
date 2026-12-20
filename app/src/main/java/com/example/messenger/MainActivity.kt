@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
 
                     userRepo = userRepo,
                     chatRepo = (application as MessengerApplication).container.chatRepo,
+                    chatSyncScheduler = (application as MessengerApplication).container.chatSyncScheduler,
                     onChatReauthorize = (application as MessengerApplication).container::reauthorizeDemo,
 
                     privacy = settings.privacy,

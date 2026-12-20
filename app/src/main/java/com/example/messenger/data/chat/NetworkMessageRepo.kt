@@ -1,0 +1,120 @@
+package com.example.messenger.data.chat
+
+import com.example.messenger.data.network.ChatApi
+import com.example.messenger.data.network.RemoteChatDataSource
+import com.example.messenger.data.network.dto.MessageDto
+import com.example.messenger.data.network.dto.SendMessageDto
+import com.example.messenger.data.repository.ChatMessage
+import com.example.messenger.domain.LoadResult
+import com.example.messenger.domain.NetworkError
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import retrofit2.Response
+
+data class RemoteMessage(val sequence: Long, val message: ChatMessage)
+data class RemoteMessagePage(val messages: List<RemoteMessage>, val nextCursor: Long?)
+data class QueuedMessage(val chatId: Int, val message: ChatMessage, val error: NetworkError? = null)
+
+class NetworkMessageRepo(
+    private val api: ChatApi,
+    private val remote: RemoteChatDataSource,
+    scope: CoroutineScope,
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L }
+) {
+    private val queue = MutableStateFlow<List<QueuedMessage>>(emptyList())
+    val outbox = queue.asStateFlow()
+    private val delivered = MutableStateFlow<Map<Int, List<RemoteMessage>>>(emptyMap())
+    val acknowledgements = delivered.asStateFlow()
+    private val retryAt = AtomicLong(Long.MIN_VALUE)
+
+    init {
+        scope.launch {
+            while (true) {
+                for (entry in queue.value) {
+                    if (entry.error == null) deliver(entry)
+                }
+                delay(3_000)
+            }
+        }
+    }
+
+    fun enqueue(chatId: Int, message: ChatMessage) {
+        queue.update { it + QueuedMessage(chatId, message) }
+    }
+
+    fun retry(messageId: String) {
+        queue.update { entries ->
+            entries.map { if (it.message.id == messageId) it.copy(error = null) else it }
+        }
+    }
+
+    suspend fun load(chatId: Int, before: Long? = null, after: Long? = null, query: String? = null):
+            LoadResult<RemoteMessagePage> = request {
+        api.getMessages(chatId, before, after, query, if (after == null) 20 else 100)
+    }.let { result ->
+        when (result) {
+            is LoadResult.Failure -> result
+            is LoadResult.Success -> LoadResult.Success(
+                RemoteMessagePage(result.value.items.map { it.toDomain() }, result.value.nextCursor)
+            )
+        }
+    }
+
+    private suspend fun deliver(entry: QueuedMessage) {
+        val message = entry.message
+        when (val result = request { api.sendMessage(entry.chatId, SendMessageDto(message.id, message.text)) }) {
+            is LoadResult.Success -> {
+                val confirmed = result.value.toDomain()
+                delivered.update { it + (entry.chatId to (it[entry.chatId].orEmpty() + confirmed)) }
+                queue.update { entries -> entries.filterNot { it.message.id == message.id } }
+            }
+            is LoadResult.Failure -> when (result.error) {
+                NetworkError.Connection, NetworkError.Timeout, NetworkError.Unavailable,
+                is NetworkError.RateLimited -> Unit
+                else -> queue.update { entries ->
+                    entries.map { if (it.message.id == message.id) it.copy(error = result.error) else it }
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> request(call: suspend () -> Response<T>): LoadResult<T> {
+        val now = nowMillis()
+        val deadline = retryAt.get()
+        if (deadline > now) return LoadResult.Failure(NetworkError.RateLimited(deadline - now))
+        return try {
+            val response = call()
+            if (response.isSuccessful) {
+                response.body()?.let { LoadResult.Success(it) } ?: LoadResult.Failure(NetworkError.InvalidData)
+            } else {
+                val error = remote.mapHttpError(response)
+                if (error is NetworkError.RateLimited) {
+                    val receivedAt = nowMillis()
+                    val delay = error.retryAfterMillis ?: 3_000
+                    val deadlineAfterResponse = if (receivedAt > Long.MAX_VALUE - delay) Long.MAX_VALUE else receivedAt + delay
+                    retryAt.accumulateAndGet(deadlineAfterResponse, ::maxOf)
+                }
+                LoadResult.Failure(error)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: java.io.InterruptedIOException) {
+            LoadResult.Failure(NetworkError.Timeout)
+        } catch (_: java.io.IOException) {
+            LoadResult.Failure(NetworkError.Connection)
+        } catch (_: kotlinx.serialization.SerializationException) {
+            LoadResult.Failure(NetworkError.InvalidData)
+        }
+    }
+}
+
+private fun MessageDto.toDomain() = RemoteMessage(
+    sequence,
+    ChatMessage(id = id, text = text, isFromMe = isFromMe, timestamp = timestamp)
+)

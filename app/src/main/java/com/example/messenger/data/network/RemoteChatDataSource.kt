@@ -133,7 +133,7 @@ class RemoteChatDataSource(
             404 -> NetworkError.NotFound
 
             409 -> NetworkError.Conflict(
-                reloadAllowed = errorCode == "VERSION_CONFLICT"
+                reloadAllowed = errorCode in setOf("VERSION_CONFLICT", "HISTORY_RESET")
             )
 
             429 -> NetworkError.RateLimited(

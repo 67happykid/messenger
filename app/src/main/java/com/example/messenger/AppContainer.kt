@@ -5,16 +5,14 @@ import com.example.messenger.data.chat.NetworkMessageRepo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import androidx.room.Room
-import com.example.messenger.data.local.MessengerDatabase
+import com.example.messenger.data.local.openMessengerDatabase
+import com.example.messenger.data.chat.OfflineMessageRepo
 import com.example.messenger.data.local.RoomChatLocalSource
 import com.example.messenger.data.chat.NetworkChatRepo
 import com.example.messenger.data.network.MemoryTokenProvider
 import com.example.messenger.data.network.NetworkClient
 import com.example.messenger.data.network.RemoteChatDataSource
 import com.example.messenger.domain.ChatRepo
-import com.example.messenger.data.local.migration.MIGRATION_1_2
-import com.example.messenger.data.local.migration.MIGRATION_2_3
 import com.example.messenger.data.sync.ChatSyncRepo
 import kotlinx.coroutines.sync.Mutex
 import com.example.messenger.background.ChatSyncScheduler
@@ -42,20 +40,25 @@ class AppContainer(
         api = chatApi
     )
 
-    val messageRepo = NetworkMessageRepo(
-        chatApi,
-        remoteChatSource,
-        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val database = openMessengerDatabase(
+        context = context,
+        peerDemo = demoToken == "demo-peer-token"
     )
 
-    private val database = Room.databaseBuilder(
-        context.applicationContext,
-        MessengerDatabase::class.java,
-        "messenger.db"
-    ).addMigrations(
-        MIGRATION_1_2,
-        MIGRATION_2_3
-    ).build()
+    private val messageScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO
+    )
+
+    val messageRepo = OfflineMessageRepo(
+        database,
+        NetworkMessageRepo(
+            chatApi,
+            remoteChatSource,
+            messageScope,
+            startMemoryOutbox = false
+        ),
+        messageScope
+    )
 
     val syncOperationDao = database.syncOperationDao()
 

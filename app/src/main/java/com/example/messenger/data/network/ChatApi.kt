@@ -34,7 +34,8 @@ interface ChatApi {
         @Query("before") before: Long?,
         @Query("after") after: Long?,
         @Query("q") query: String?,
-        @Query("limit") limit: Int
+        @Query("limit") limit: Int,
+        @Query("generation") generation: String? = null
     ): Response<MessagePageDto>
 
     @POST("chats/{chatId}/messages")

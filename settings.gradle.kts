@@ -24,3 +24,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Messenger"
 include(":app")
+include(":core:model")
+include(":feature:chats")

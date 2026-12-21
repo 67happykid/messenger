@@ -2,58 +2,42 @@ package com.example.messenger.data.chat
 
 import androidx.room.withTransaction
 import com.example.messenger.data.local.MessengerDatabase
-import com.example.messenger.data.local.entity.MessageEntity
+import com.example.messenger.data.local.entity.MessageNotice
 import com.example.messenger.data.local.entity.MessageThreadEntity
-import com.example.messenger.data.local.mapper.toDomain
 import com.example.messenger.data.local.mapper.toEntity
 import com.example.messenger.data.repository.ChatMessage
 import com.example.messenger.domain.LoadResult
 import com.example.messenger.domain.NetworkError
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class OfflineMessageRepo(
     private val database: MessengerDatabase,
     private val remote: NetworkMessageRepo,
-    private val scope: CoroutineScope
+    private val outbox: MessageOutbox,
+    private val network: MessageLocks
 ) {
     private val dao = database.messageDao()
-    private val network = Mutex()
-
-    init {
-        scope.launch {
-            while (true) {
-                for (entry in dao.pending()) {
-                    network.withLock { deliver(entry) }
-                }
-                delay(3_000)
-            }
-        }
-    }
 
     fun observe(chatId: Int) = dao.observe(chatId)
 
-    fun enqueue(chatId: Int, message: ChatMessage) {
-        scope.launch {
-            database.withTransaction {
-                dao.ensureThread(MessageThreadEntity(chatId))
-                dao.upsertMessages(listOf(MessageEntity(
-                    chatId, message.id, null, message.text, true, message.timestamp, "pending", true
-                )))
-            }
-        }
+    fun enqueue(chatId: Int, message: ChatMessage) = outbox.enqueue(chatId, message)
+
+    suspend fun retry(chatId: Int, id: String) = outbox.retry(chatId, id)
+
+    suspend fun cancel(chatId: Int, id: String) = outbox.cancel(chatId, id)
+
+    suspend fun refresh(chatId: Int, title: String? = null): LoadResult<Unit> {
+        do {
+            val request = Request.Refresh(title)
+            val result = read(chatId, request)
+            if (result is LoadResult.Failure) return result
+        } while (request.hasMore)
+        return LoadResult.Success(Unit)
     }
-
-    suspend fun retry(chatId: Int, id: String) = dao.retry(chatId, id)
-
-    suspend fun refresh(chatId: Int): LoadResult<Unit> = read(chatId, Request.Refresh)
     suspend fun older(chatId: Int): LoadResult<Unit> = read(chatId, Request.Older)
     suspend fun search(chatId: Int, query: String): LoadResult<Unit> = read(chatId, Request.Search(query))
 
-    private suspend fun read(chatId: Int, request: Request): LoadResult<Unit> = network.withLock {
+    private suspend fun read(chatId: Int, request: Request): LoadResult<Unit> = network.forChat(chatId).withLock {
         val thread = dao.thread(chatId) ?: MessageThreadEntity(chatId)
         if (request == Request.Older && thread.beforeCursor == null) return@withLock LoadResult.Success(Unit)
         val result = fetch(thread, request)
@@ -66,7 +50,7 @@ class OfflineMessageRepo(
             when (val fresh = remote.load(chatId)) {
                 is LoadResult.Failure -> return@withLock fresh
                 is LoadResult.Success -> save(
-                    MessageThreadEntity(chatId), fresh.value, Request.Refresh, replace = true
+                    MessageThreadEntity(chatId), fresh.value, Request.Refresh(null), replace = true
                 )
             }
             if (request is Request.Search) {
@@ -82,7 +66,7 @@ class OfflineMessageRepo(
         remote.load(
             chatId = thread.chatId,
             before = thread.beforeCursor.takeIf { request == Request.Older },
-            after = thread.afterCursor.takeIf { request == Request.Refresh && thread.lastSyncMillis != null },
+            after = thread.afterCursor.takeIf { request is Request.Refresh && thread.lastSyncMillis != null },
             query = (request as? Request.Search)?.query,
             generation = thread.generation
         )
@@ -113,34 +97,29 @@ class OfflineMessageRepo(
             it.toEntity(thread.chatId, inHistory = !search || it.message.id in visibleIds)
         })
 
-        val firstPage = request == Request.Refresh && thread.lastSyncMillis == null
+        val firstPage = request is Request.Refresh && thread.lastSyncMillis == null
+        if (request is Request.Refresh && !firstPage) {
+            request.hasMore = page.messages.size == UPDATE_LIMIT &&
+                    page.messages.any { it.sequence > thread.afterCursor }
+        }
+        if (request is Request.Refresh && !firstPage && request.title != null) {
+            val incoming = page.messages.filter { !it.message.isFromMe && it.sequence > thread.afterCursor }
+            dao.addNotices(incoming.map { MessageNotice(thread.chatId, it.message.id, request.title) })
+        }
         dao.upsertThread(thread.copy(
             generation = page.generation ?: thread.generation,
             beforeCursor = if (firstPage || request == Request.Older) page.nextCursor else thread.beforeCursor,
-            afterCursor = if (request == Request.Refresh) {
+            afterCursor = if (request is Request.Refresh) {
                 maxOf(thread.afterCursor, page.messages.maxOfOrNull { it.sequence } ?: 0L)
             } else thread.afterCursor,
-            lastSyncMillis = if (request == Request.Refresh) System.currentTimeMillis() else thread.lastSyncMillis
+            lastSyncMillis = if (request is Request.Refresh) System.currentTimeMillis() else thread.lastSyncMillis
         ))
     }
 
-    private suspend fun deliver(entry: MessageEntity) {
-        when (val result = remote.sendNow(entry.chatId, entry.toDomain())) {
-            is LoadResult.Success ->
-                dao.upsertMessages(listOf(result.value.toEntity(entry.chatId, inHistory = true)))
-            is LoadResult.Failure -> when (result.error) {
-                NetworkError.Connection, NetworkError.Timeout, NetworkError.Unavailable,
-                is NetworkError.RateLimited -> Unit
-                else -> dao.upsertMessages(listOf(entry.copy(
-                    status = "failed",
-                    failureReason = if (result.error == NetworkError.Unauthorized) "authorization" else "request"
-                )))
-            }
-        }
-    }
-
     private sealed interface Request {
-        data object Refresh : Request
+        class Refresh(val title: String?) : Request {
+            var hasMore = false
+        }
         data object Older : Request
         data class Search(val query: String) : Request
     }

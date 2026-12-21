@@ -1,6 +1,14 @@
 package com.example.messenger.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LifecycleStartEffect
+import com.example.messenger.MessengerApplication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +82,16 @@ fun PrivateMessagesScreen(
     onBackClick: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val notifications = (LocalContext.current.applicationContext as MessengerApplication)
+        .container.messageNotifications
+    LifecycleStartEffect(viewModel) {
+        viewModel.visible = true
+        notifications.setVisible(viewModel.chatId, true)
+        onStopOrDispose {
+            viewModel.visible = false
+            notifications.setVisible(viewModel.chatId, false)
+        }
+    }
     val listState = rememberLazyListState()
     val searchListState = rememberLazyListState()
     val isSearching = state.searchQuery.isNotBlank()
@@ -297,6 +315,20 @@ fun PrivateMessagesScreen(
                     }
                 }
             }
+            if (state.pendingIds.isNotEmpty() || state.failedIds.isNotEmpty()) {
+                Text(
+                    text = buildList {
+                        if (state.pendingIds.isNotEmpty()) add("Осталось отправить: ${state.pendingIds.size}")
+                        if (state.failedIds.isNotEmpty()) add("Не отправлено: ${state.failedIds.size}")
+                    }.joinToString(" · "),
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(AppTheme.colors.layoutBackground)
+                        .padding(vertical = 8.dp),
+                    textAlign = TextAlign.Center,
+                    color = AppTheme.colors.textColor
+                )
+            }
             val lastSync = state.lastSyncMillis
             val cacheStale = lastSync != null &&
                     System.currentTimeMillis() - lastSync >= PrivateMessagesViewModel.CACHE_TTL_MS
@@ -341,16 +373,19 @@ fun PrivateMessagesScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)
                 ) {
                     items(displayedMessages.asReversed(), key = { it.id }) { message ->
+                        var menu by remember(message.id) { mutableStateOf(false) }
+                        val canCancel = message.id in state.cancellableIds
+                        val canRetry = message.id in state.failedIds
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(36.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable(enabled = message.id in state.failedIds) {
-                                    viewModel.retrySend(
-                                        message.id
-                                    )
-                                }
+                                .combinedClickable(
+                                    enabled = canCancel || canRetry,
+                                    onLongClick = { menu = true },
+                                    onClick = {}
+                                )
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -375,6 +410,22 @@ fun PrivateMessagesScreen(
                                     )
                             )
                             {
+                                if (menu && (canCancel || canRetry)) {
+                                    DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
+                                        if (canRetry) {
+                                            DropdownMenuItem(text = { Text("Повторить отправку") }, onClick = {
+                                                menu = false
+                                                viewModel.retrySend(message.id)
+                                            })
+                                        }
+                                        if (canCancel) {
+                                            DropdownMenuItem(text = { Text("Отменить отправку") }, onClick = {
+                                                menu = false
+                                                viewModel.cancelSend(message.id)
+                                            })
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = buildAnnotatedString {
                                         if (query.isNotEmpty() && ind != -1 && isSearching) {

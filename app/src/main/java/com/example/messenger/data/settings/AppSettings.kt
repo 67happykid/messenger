@@ -25,7 +25,7 @@ data class NotificationSettings(
     val messages: Boolean = true,
     val mentions: Boolean = true,
     val calls: Boolean = true,
-    val showPreview: Boolean = false
+    val showPreview: Boolean = true
 )
 
 enum class NotificationOption {

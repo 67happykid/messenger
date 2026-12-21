@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import retrofit2.Response
 
+internal const val UPDATE_LIMIT = 100
+
 data class RemoteMessage(val sequence: Long, val message: ChatMessage)
 data class RemoteMessagePage(val messages: List<RemoteMessage>, val nextCursor: Long?, val generation: String? = null)
 data class QueuedMessage(val chatId: Int, val message: ChatMessage, val error: NetworkError? = null)
@@ -57,7 +59,7 @@ class NetworkMessageRepo(
 
     suspend fun load(chatId: Int, before: Long? = null, after: Long? = null, query: String? = null, generation: String? = null):
             LoadResult<RemoteMessagePage> = request {
-        api.getMessages(chatId, before, after, query, if (after == null) 20 else 100, generation)
+        api.getMessages(chatId, before, after, query, if (after == null) 20 else UPDATE_LIMIT, generation)
     }.let { result ->
         when (result) {
             is LoadResult.Failure -> result
@@ -67,8 +69,12 @@ class NetworkMessageRepo(
         }
     }
 
-    suspend fun sendNow(chatId: Int, message: ChatMessage): LoadResult<RemoteMessage> =
-        when (val result = request { api.sendMessage(chatId, SendMessageDto(message.id, message.text)) }) {
+    suspend fun sendNow(
+        chatId: Int,
+        message: ChatMessage,
+        onUncertain: () -> Unit = {}
+    ): LoadResult<RemoteMessage> =
+        when (val result = request(onUncertain) { api.sendMessage(chatId, SendMessageDto(message.id, message.text)) }) {
             is LoadResult.Success -> LoadResult.Success(result.value.toDomain())
             is LoadResult.Failure -> result
         }
@@ -91,16 +97,30 @@ class NetworkMessageRepo(
         }
     }
 
-    private suspend fun <T> request(call: suspend () -> Response<T>): LoadResult<T> {
+    private suspend fun <T> request(
+        onUncertain: () -> Unit = {},
+        call: suspend () -> Response<T>
+    ): LoadResult<T> {
         val now = nowMillis()
         val deadline = retryAt.get()
         if (deadline > now) return LoadResult.Failure(NetworkError.RateLimited(deadline - now))
         return try {
             val response = call()
             if (response.isSuccessful) {
-                response.body()?.let { LoadResult.Success(it) } ?: LoadResult.Failure(NetworkError.InvalidData)
+                response.body()?.let { LoadResult.Success(it) } ?: run {
+                    onUncertain()
+                    LoadResult.Failure(NetworkError.InvalidData)
+                }
             } else {
-                val error = remote.mapHttpError(response)
+                if (response.code() >= 500 || response.code() == 408) onUncertain()
+                val error = when (response.code()) {
+                    401, 404, 409, 429 -> remote.mapHttpError(response)
+                    in 400..499 -> {
+                        response.errorBody()?.close()
+                        if (response.code() == 408) NetworkError.Timeout else NetworkError.InvalidData
+                    }
+                    else -> remote.mapHttpError(response)
+                }
                 if (error is NetworkError.RateLimited) {
                     val receivedAt = nowMillis()
                     val delay = error.retryAfterMillis ?: 3_000
@@ -111,11 +131,18 @@ class NetworkMessageRepo(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: java.net.ConnectException) {
+            LoadResult.Failure(NetworkError.Connection)
+        } catch (_: java.net.UnknownHostException) {
+            LoadResult.Failure(NetworkError.Connection)
         } catch (_: java.io.InterruptedIOException) {
+            onUncertain()
             LoadResult.Failure(NetworkError.Timeout)
         } catch (_: java.io.IOException) {
+            onUncertain()
             LoadResult.Failure(NetworkError.Connection)
         } catch (_: kotlinx.serialization.SerializationException) {
+            onUncertain()
             LoadResult.Failure(NetworkError.InvalidData)
         }
     }

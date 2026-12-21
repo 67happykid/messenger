@@ -12,6 +12,7 @@ import com.example.messenger.data.local.entity.ChatEntity
 import com.example.messenger.data.local.entity.ChatQueryEntity
 import com.example.messenger.data.local.entity.ChatQueryItemEntity
 import com.example.messenger.data.local.entity.MessageEntity
+import com.example.messenger.data.local.entity.MessageNotice
 import com.example.messenger.data.local.entity.MessageThreadEntity
 import com.example.messenger.data.local.entity.SyncOperationEntity
 import com.example.messenger.data.local.migration.LegacyMessages
@@ -25,9 +26,10 @@ import com.example.messenger.data.local.migration.messengerMigrations
         ChatQueryItemEntity::class,
         MessageThreadEntity::class,
         MessageEntity::class,
+        MessageNotice::class,
         SyncOperationEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class MessengerDatabase : RoomDatabase() {

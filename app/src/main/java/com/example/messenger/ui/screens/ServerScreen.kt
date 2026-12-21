@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -38,40 +39,52 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.messenger.ui.server.ChannelType
 import com.example.messenger.ui.server.ServerAction
 import com.example.messenger.ui.server.ServerChannel
+import com.example.messenger.ui.server.ServerDetailStatus
 import com.example.messenger.ui.server.ServerInfo
+import com.example.messenger.ui.server.ServerLoadIssue
+import com.example.messenger.ui.server.ServerMember
+import com.example.messenger.ui.server.ServerRole
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.example.messenger.ui.server.ServerListUiState
 import com.example.messenger.ui.server.ServerUiState
 import com.example.messenger.ui.theme.AppTheme
 import com.example.messenger.ui.theme.MessengerTheme
+import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -83,6 +96,8 @@ fun ServerScreen(
     onQueryChange: (String) -> Unit,
     onSortByNameChange: (Boolean) -> Unit,
     onRetryLoading: () -> Unit,
+    onLoadMore: () -> Unit,
+    onRetryDetails: () -> Unit,
     inviteToken: String?,
     onAction: (ServerAction) -> Unit,
     onSettingsClick: (Int) -> Unit,
@@ -90,45 +105,60 @@ fun ServerScreen(
 ) {
     val selectedServer = state.selectedServer
     val selectedChannel = state.selectedChannel
+    val detailStatus = state.detailStatus
     val closeChannel = { onAction(ServerAction.CloseChannel) }
     val closeServer = { onAction(ServerAction.CloseServer) }
 
-    BackHandler(enabled = selectedServer != null) {
+    BackHandler(enabled = selectedServer != null || detailStatus != null) {
         if (selectedChannel != null) closeChannel() else closeServer()
     }
 
     val channelPanel: (@Composable (Boolean, String) -> Unit)? =
-        if (selectedServer == null) null else { serverPanelExpanded, searchQuery ->
-            if (selectedChannel != null && !serverPanelExpanded) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TextChannelHeader(channelName = selectedChannel.name, onBack = closeChannel)
-                    TextChannelMessages(
-                        serverName = selectedServer.name,
-                        channelName = selectedChannel.name,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextChannelComposer(
-                        value = state.messageDraft,
-                        onValueChange = { onAction(ServerAction.DraftChanged(it)) }
+        when {
+            detailStatus != null -> { _, _ ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    IconButton(onClick = closeServer) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "К списку серверов")
+                    }
+                    when (detailStatus) {
+                        is ServerDetailStatus.Error -> ServerIssueContent(detailStatus.issue, true, onRetryDetails)
+                        ServerDetailStatus.Loading -> ServerProgress()
+                    }
+                }
+            }
+            selectedServer == null -> null
+            else -> { serverPanelExpanded, searchQuery ->
+                if (selectedChannel != null && !serverPanelExpanded) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextChannelHeader(channelName = selectedChannel.name, onBack = closeChannel)
+                        TextChannelMessages(
+                            serverName = selectedServer.name,
+                            channelName = selectedChannel.name,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextChannelComposer(
+                            value = state.messageDraft,
+                            onValueChange = { onAction(ServerAction.DraftChanged(it)) }
+                        )
+                    }
+                } else {
+                    ChannelList(
+                        server = selectedServer,
+                        channels = selectedServer.channels.filter { channel ->
+                            channel.name.contains(searchQuery.trim(), ignoreCase = true)
+                        },
+                        expanded = serverPanelExpanded,
+                        membersOpen = state.isMembersOpen,
+                        onMembersExpandedChange = { onAction(ServerAction.MembersOpen(it)) },
+                        onSelectChannel = { onAction(ServerAction.SelectChannel(it)) },
+                        onSettingsClick = onSettingsClick,
+                        onCloseServer = closeServer,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-            } else {
-                ChannelList(
-                    server = selectedServer,
-                    channels = selectedServer.channels.filter { channel ->
-                        channel.name.contains(searchQuery.trim(), ignoreCase = true)
-                    },
-                    expanded = serverPanelExpanded,
-                    membersOpen = state.isMembersOpen,
-                    onMembersExpandedChange = { onAction(ServerAction.MembersOpen(it)) },
-                    onSelectChannel = { onAction(ServerAction.SelectChannel(it)) },
-                    onSettingsClick = onSettingsClick,
-                    onCloseServer = closeServer,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
 
@@ -145,6 +175,8 @@ fun ServerScreen(
                 onQueryChange = onQueryChange,
                 onSortByNameChange = onSortByNameChange,
                 onRetryLoading = onRetryLoading,
+                onLoadMore = onLoadMore,
+                selectedServers = state.servers,
                 onSelect = { serverId ->
                     onAction(ServerAction.SelectServer(serverId))
                     collapse()
@@ -175,45 +207,34 @@ private fun MembersButton(
                 .padding(vertical = 8.dp)
         )
 
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { onExpandedChange(false) },
-            modifier = Modifier
-                .width(menuWidth)
-                .shadow(30.dp)
-                .background(AppTheme.colors.layoutBackground)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        if (expanded) {
+            val offset = with(LocalDensity.current) { IntOffset(0, 40.dp.roundToPx()) }
+            Popup(
+                alignment = Alignment.TopStart,
+                offset = offset,
+                onDismissRequest = { onExpandedChange(false) },
+                properties = PopupProperties(focusable = true)
             ) {
-                Text(
-                    text = "Members · ${server.memberCount}",
-                    color = AppTheme.colors.textColor,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = server.name,
-                    color = AppTheme.colors.textColor.copy(alpha = 0.6f),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = listHeight),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    modifier = Modifier.width(menuWidth),
+                    shape = RoundedCornerShape(12.dp),
+                    color = AppTheme.colors.layoutBackground,
+                    shadowElevation = 8.dp
                 ) {
-                    items(server.members, key = { it.id }) { member ->
-                        MemberPreviewRow(member.name, member.id)
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "Участники · ${server.memberCount}",
+                            color = AppTheme.colors.textColor,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = listHeight),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(server.members, key = { it.id }) { member -> MemberPreviewRow(member) }
+                        }
                     }
                 }
             }
@@ -222,7 +243,7 @@ private fun MembersButton(
 }
 
 @Composable
-private fun MemberPreviewRow(name: String, memberId: Int) {
+private fun MemberPreviewRow(member: ServerMember) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -241,7 +262,7 @@ private fun MemberPreviewRow(name: String, memberId: Int) {
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "M$memberId",
+                text = "M${member.id}",
                 color = AppTheme.colors.textColor,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1
@@ -250,16 +271,19 @@ private fun MemberPreviewRow(name: String, memberId: Int) {
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = name,
+                text = member.name,
                 color = AppTheme.colors.textColor,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (memberId % 2 == 1) "В сети" else "Был недавно",
-                color = if (memberId % 2 == 1) Color(0xFF57F287)
-                else AppTheme.colors.textColor.copy(alpha = 0.5f),
+                text = when (member.role) {
+                    ServerRole.OWNER -> "Владелец"
+                    ServerRole.ADMIN -> "Администратор"
+                    ServerRole.MEMBER -> "Участник"
+                },
+                color = AppTheme.colors.textColor.copy(alpha = 0.6f),
                 style = MaterialTheme.typography.labelSmall
             )
         }
@@ -276,6 +300,8 @@ private fun ServerListPanel(
     onQueryChange: (String) -> Unit,
     onSortByNameChange: (Boolean) -> Unit,
     onRetryLoading: () -> Unit,
+    onLoadMore: () -> Unit,
+    selectedServers: List<ServerInfo>,
     onSelect: (Int) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -305,43 +331,60 @@ private fun ServerListPanel(
         }
 
         when (state) {
-            is ServerListUiState.Content -> ServerList(state.servers, expanded, onSelect)
-            ServerListUiState.Loading -> Box(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp))
-            }
+            is ServerListUiState.Content -> ServerList(
+                state = state.copy(servers = state.servers.map { summary ->
+                    selectedServers.firstOrNull { it.id == summary.id } ?: summary
+                }),
+                expanded = expanded,
+                onSelect = onSelect,
+                onLoadMore = onLoadMore,
+                onRetry = onRetryLoading
+            )
+            ServerListUiState.Loading -> ServerProgress()
             ServerListUiState.Empty -> ServerListMessage("Нет серверов")
             ServerListUiState.EmptySearch -> ServerListMessage(
                 if (expanded) "Серверы не найдены" else "Нет совпадений"
             )
-            is ServerListUiState.Error -> {
-                if (expanded || !state.canRetryLoad) {
-                    val message = if (state.canRetryLoad) {
-                        "Не удалось загрузить серверы"
-                    } else {
-                        "Ошибка поиска"
-                    }
-                    ServerListMessage(message)
-                }
-                if (state.canRetryLoad) {
-                    if (expanded) {
-                        TextButton(
-                            onClick = onRetryLoading,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Text("Повторить загрузку")
-                        }
-                    } else {
-                        IconButton(
-                            onClick = onRetryLoading,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Ошибка загрузки. Повторить")
-                        }
-                    }
-                }
+            is ServerListUiState.Error -> ServerIssueContent(state.issue, expanded, onRetryLoading)
+        }
+    }
+}
+
+@Composable
+private fun ServerProgress() {
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun ServerIssueContent(issue: ServerLoadIssue, expanded: Boolean, onAction: () -> Unit) {
+    val enabled by produceState(
+        initialValue = issue.retryAt?.isAfter(Instant.now()) != true,
+        key1 = issue.retryAt
+    ) {
+        val deadline = issue.retryAt
+        value = deadline?.isAfter(Instant.now()) != true
+        while (!value && deadline != null) {
+            delay(Duration.between(Instant.now(), deadline).coerceIn(
+                Duration.ofMillis(1), Duration.ofSeconds(1)
+            ).toMillis())
+            value = !deadline.isAfter(Instant.now())
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (expanded) {
+            ServerListMessage(issue.message)
+            TextButton(onClick = onAction, enabled = enabled) { Text(issue.action) }
+        } else {
+            IconButton(onClick = onAction, enabled = enabled) {
+                Icon(Icons.Default.Refresh, contentDescription = "${issue.message}. ${issue.action}")
             }
         }
     }
@@ -360,17 +403,29 @@ private fun ServerListMessage(message: String) {
 
 @Composable
 private fun ServerList(
-    servers: List<ServerInfo>,
+    state: ServerListUiState.Content,
     expanded: Boolean,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit
 ) {
+    val listState = rememberLazyListState()
+    if (state.hasMore && !state.loadingMore && state.loadMoreIssue == null) {
+        LaunchedEffect(listState, state.servers.size) {
+            snapshotFlow {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                listState.canScrollBackward && lastVisible >= state.servers.lastIndex
+            }.collect { atEnd -> if (atEnd) onLoadMore() }
+        }
+    }
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 12.dp, horizontal = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(servers, key = { it.id }) { server ->
+        items(state.servers, key = { it.id }) { server ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -394,12 +449,25 @@ private fun ServerList(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${server.memberCount} members • online",
+                            text = "Участники · ${server.memberCount}",
                             color = AppTheme.colors.textColor.copy(alpha = 0.6f),
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+        }
+        if (state.hasMore) {
+            item(key = "more-servers") {
+                val issue = state.loadMoreIssue
+                when {
+                    state.loadingMore -> ServerProgress()
+                    issue != null -> ServerIssueContent(issue, expanded, onRetry)
+                    expanded -> TextButton(onClick = onLoadMore) { Text("Загрузить ещё") }
+                    else -> IconButton(onClick = onLoadMore) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Загрузить ещё серверы")
                     }
                 }
             }
@@ -913,6 +981,8 @@ private fun ServerScreenPreview() {
             onQueryChange = {},
             onSortByNameChange = {},
             onRetryLoading = {},
+            onLoadMore = {},
+            onRetryDetails = {},
             inviteToken = null,
             onAction = {},
             onSettingsClick = {}

@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Messenger"
 include(":app")
+include(":server-api", ":backend")

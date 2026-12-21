@@ -1,56 +1,58 @@
 package com.example.messenger.data.server
 
-import com.example.messenger.server.api.ServerDetailsDto
-import com.example.messenger.server.api.ServerPageDto
-import com.example.messenger.server.api.ServerSummaryDto
-import com.example.messenger.ui.server.ChannelType
-import com.example.messenger.ui.server.ServerChannel
+import android.database.sqlite.SQLiteException
 import com.example.messenger.ui.server.ServerInfo
-import com.example.messenger.ui.server.ServerMember
-import com.example.messenger.ui.server.ServerRole
+import java.time.Clock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-internal class ServerRepository(private val remote: RemoteServerDataSource) {
-    suspend fun search(query: String, sortByName: Boolean, cursor: String?): ServerResult<ServerPage> =
-        remote.search(query, sortByName, cursor).map { dto -> dto.toDomain(cursor) }
+internal class ServerRepository(
+    private val api: ServerApi,
+    private val local: LocalServerDataSource,
+    private val clock: Clock = Clock.systemUTC()
+) {
+    val catalog = local.catalog
+    private val lock = Mutex()
 
-    suspend fun details(id: Int): ServerResult<ServerInfo> =
-        remote.details(id).map { dto -> dto.toDomain(id) }
-
-    private inline fun <T, R> ServerResult<T>.map(transform: (T) -> R): ServerResult<R> =
-        when (this) {
-            is ServerResult.Success -> try {
-                ServerResult.Success(transform(value))
-            } catch (_: IllegalArgumentException) {
-                ServerResult.Failure(ServerFailure.InvalidData)
+    // В учебном каталоге 15 серверов. Собираем полный снимок до начала транзакции.
+    suspend fun refresh(): ServerFailure? = lock.withLock {
+        val servers = mutableListOf<ServerInfo>()
+        val cursors = mutableSetOf<String?>()
+        val ids = mutableSetOf<Int>()
+        var cursor: String? = null
+        do {
+            if (!cursors.add(cursor)) return@withLock ServerFailure.InvalidData
+            val page = when (val result = api.search("", false, cursor)) {
+                is ServerResult.Failure -> return@withLock result.error
+                is ServerResult.Success -> result.value
             }
-            is ServerResult.Failure -> this
+            for (summary in page.items) {
+                if (!ids.add(summary.id)) return@withLock ServerFailure.InvalidData
+                when (val result = api.details(summary.id)) {
+                    is ServerResult.Failure -> return@withLock result.error
+                    is ServerResult.Success -> servers.add(result.value)
+                }
+            }
+            cursor = page.nextCursor
+        } while (cursor != null)
+        try {
+            local.replace(servers, clock.millis())
+            null
+        } catch (_: SQLiteException) {
+            ServerFailure.Storage
         }
-}
+    }
 
-internal data class ServerPage(val items: List<ServerInfo>, val nextCursor: String?)
-
-private fun ServerPageDto.toDomain(requestCursor: String?): ServerPage {
-    val cursor = nextCursor
-    require(cursor == null || (cursor.isNotBlank() && cursor != requestCursor && items.isNotEmpty()))
-    return ServerPage(items.map { it.toDomain() }.distinctBy { it.id }, cursor)
-}
-
-private fun ServerSummaryDto.toDomain(): ServerInfo {
-    require(id > 0 && name.isNotBlank() && memberCount >= 0)
-    return ServerInfo(id, name, avatarUri, emptyList(), emptyList(), catalogMemberCount = memberCount)
-}
-
-private fun ServerDetailsDto.toDomain(requestedId: Int): ServerInfo {
-    require(server.id == requestedId)
-    return server.toDomain().copy(
-        channels = channels.map { channel ->
-            require(channel.id > 0 && channel.name.isNotBlank() && channel.category.isNotBlank())
-            ServerChannel(channel.id, channel.name, enumValueOf<ChannelType>(channel.type), channel.category)
-        },
-        members = members.map { member ->
-            require(member.id > 0 && member.name.isNotBlank())
-            ServerMember(member.id, member.name, enumValueOf<ServerRole>(member.role))
-        },
-        catalogMemberCount = null
-    )
+    // API ЛР8 доступен только для чтения. Проверяем доступность перед локальной правкой.
+    suspend fun saveChanges(before: ServerInfo, after: ServerInfo?): ServerFailure? = lock.withLock {
+        when (val result = api.details(before.id)) {
+            is ServerResult.Failure -> result.error
+            is ServerResult.Success -> try {
+                local.saveChanges(before, after)
+                null
+            } catch (_: SQLiteException) {
+                ServerFailure.Storage
+            }
+        }
+    }
 }

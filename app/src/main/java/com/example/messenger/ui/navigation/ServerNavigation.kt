@@ -1,6 +1,10 @@
 package com.example.messenger.ui.navigation
 
 import android.Manifest
+import android.net.ConnectivityManager
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -36,8 +40,6 @@ import androidx.navigation3.ui.NavDisplay
 import com.example.messenger.ui.screens.ServerScreen
 import com.example.messenger.ui.screens.ServerSettingsScreen
 import com.example.messenger.ui.server.ServerAction
-import com.example.messenger.ui.server.ServerListUiState
-import com.example.messenger.ui.server.ServerLoadIssue
 import com.example.messenger.ui.server.ServerViewModel
 import kotlinx.serialization.Serializable
 
@@ -67,8 +69,15 @@ fun ServerNavigation(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         canUseNetwork = hasLocalNetworkAccess()
     }
-    LaunchedEffect(canUseNetwork) {
-        if (canUseNetwork) viewModel.start()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val network = remember(context) { context.getSystemService(ConnectivityManager::class.java) }
+    LaunchedEffect(canUseNetwork, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                viewModel.checkNetwork(canUseNetwork, network?.activeNetwork != null)
+                delay(3_000)
+            }
+        }
     }
 
     fun requestLocalNetworkAccess() {
@@ -83,6 +92,7 @@ fun ServerNavigation(
         permissionRequested = true
         requestNetwork.launch(localNetwork)
     }
+    val sync by viewModel.sync.collectAsStateWithLifecycle()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val backStack = rememberNavBackStack(ServersRoute)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -111,25 +121,24 @@ fun ServerNavigation(
 
                     ServerScreen(
                         state = state,
-                        serverListState = if (canUseNetwork) {
-                            serverListState
-                        } else {
-                            ServerListUiState.Error(ServerLoadIssue(
-                                "Для загрузки списка разрешите доступ к локальной сети",
-                                "Разрешить доступ"
-                            ))
-                        },
+                        serverListState = serverListState,
+                        sync = sync,
                         query = query,
                         sortByName = sortByName,
-                        onQueryChange = { if (canUseNetwork) viewModel.setQuery(it) },
-                        onSortByNameChange = { if (canUseNetwork) viewModel.setSortByName(it) },
-                        onRetryLoading = if (canUseNetwork) viewModel::retryLoading else ::requestLocalNetworkAccess,
+                        onQueryChange = viewModel::setQuery,
+                        onSortByNameChange = viewModel::setSortByName,
+                        onRetryLoading = {
+                            if (canUseNetwork) {
+                                viewModel.checkNetwork(true, network?.activeNetwork != null)
+                                viewModel.retryLoading()
+                            } else requestLocalNetworkAccess()
+                        },
                         onLoadMore = viewModel::loadMore,
-                        onRetryDetails = viewModel::retryDetails,
                         inviteToken = inviteToken,
                         onAction = viewModel::onAction,
                         onSettingsClick = { serverId ->
-                            backStack.add(ServerSettingsRoute(serverId))
+                            if (sync.issue == null) backStack.add(ServerSettingsRoute(serverId))
+                            else viewModel.offlineNotice()
                         },
                         onAppSettingsClick = onAppSettingsClick
                     )

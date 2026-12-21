@@ -70,7 +70,9 @@ import androidx.compose.ui.unit.sp
 import com.example.messenger.ui.server.ChannelType
 import com.example.messenger.ui.server.ServerAction
 import com.example.messenger.ui.server.ServerChannel
-import com.example.messenger.ui.server.ServerDetailStatus
+import com.example.messenger.ui.server.SyncState
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import com.example.messenger.ui.server.ServerInfo
 import com.example.messenger.ui.server.ServerLoadIssue
 import com.example.messenger.ui.server.ServerMember
@@ -97,7 +99,7 @@ fun ServerScreen(
     onSortByNameChange: (Boolean) -> Unit,
     onRetryLoading: () -> Unit,
     onLoadMore: () -> Unit,
-    onRetryDetails: () -> Unit,
+    sync: SyncState,
     inviteToken: String?,
     onAction: (ServerAction) -> Unit,
     onSettingsClick: (Int) -> Unit,
@@ -105,27 +107,15 @@ fun ServerScreen(
 ) {
     val selectedServer = state.selectedServer
     val selectedChannel = state.selectedChannel
-    val detailStatus = state.detailStatus
     val closeChannel = { onAction(ServerAction.CloseChannel) }
     val closeServer = { onAction(ServerAction.CloseServer) }
 
-    BackHandler(enabled = selectedServer != null || detailStatus != null) {
+    BackHandler(enabled = selectedServer != null) {
         if (selectedChannel != null) closeChannel() else closeServer()
     }
 
     val channelPanel: (@Composable (Boolean, String) -> Unit)? =
         when {
-            detailStatus != null -> { _, _ ->
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    IconButton(onClick = closeServer) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "К списку серверов")
-                    }
-                    when (detailStatus) {
-                        is ServerDetailStatus.Error -> ServerIssueContent(detailStatus.issue, true, onRetryDetails)
-                        ServerDetailStatus.Loading -> ServerProgress()
-                    }
-                }
-            }
             selectedServer == null -> null
             else -> { serverPanelExpanded, searchQuery ->
                 if (selectedChannel != null && !serverPanelExpanded) {
@@ -176,7 +166,7 @@ fun ServerScreen(
                 onSortByNameChange = onSortByNameChange,
                 onRetryLoading = onRetryLoading,
                 onLoadMore = onLoadMore,
-                selectedServers = state.servers,
+                sync = sync,
                 onSelect = { serverId ->
                     onAction(ServerAction.SelectServer(serverId))
                     collapse()
@@ -301,7 +291,7 @@ private fun ServerListPanel(
     onSortByNameChange: (Boolean) -> Unit,
     onRetryLoading: () -> Unit,
     onLoadMore: () -> Unit,
-    selectedServers: List<ServerInfo>,
+    sync: SyncState,
     onSelect: (Int) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -330,16 +320,42 @@ private fun ServerListPanel(
             }
         }
 
+        if (state !is ServerListUiState.Error && state != ServerListUiState.Loading) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (expanded) {
+                    val time = sync.updatedAt?.takeIf { it > 0 }?.let {
+                        Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())
+                            .format(DateTimeFormatter.ofPattern("dd.MM HH:mm"))
+                    }
+                    Text(
+                        text = listOfNotNull(
+                            sync.issue?.message,
+                            if (sync.stale) "Данные могут быть устаревшими" else null,
+                            if (sync.refreshing) "Обновление…" else time?.let { "Обновлено $it" }
+                        ).joinToString("\n"),
+                        modifier = Modifier.weight(1f).padding(start = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppTheme.colors.textColor
+                    )
+                }
+                if (sync.refreshing) {
+                    CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp))
+                } else {
+                    IconButton(onClick = onRetryLoading) {
+                        Icon(
+                            Icons.Default.Refresh, sync.issue?.let { "${it.message}. ${it.action}" } ?: "Обновить серверы",
+                            tint = if (sync.stale) MaterialTheme.colorScheme.error else AppTheme.colors.textColor
+                        )
+                    }
+                }
+            }
+        }
         when (state) {
-            is ServerListUiState.Content -> ServerList(
-                state = state.copy(servers = state.servers.map { summary ->
-                    selectedServers.firstOrNull { it.id == summary.id } ?: summary
-                }),
-                expanded = expanded,
-                onSelect = onSelect,
-                onLoadMore = onLoadMore,
-                onRetry = onRetryLoading
-            )
+            is ServerListUiState.Content -> ServerList(state, expanded, onSelect, onLoadMore)
             ServerListUiState.Loading -> ServerProgress()
             ServerListUiState.Empty -> ServerListMessage("Нет серверов")
             ServerListUiState.EmptySearch -> ServerListMessage(
@@ -406,11 +422,10 @@ private fun ServerList(
     state: ServerListUiState.Content,
     expanded: Boolean,
     onSelect: (Int) -> Unit,
-    onLoadMore: () -> Unit,
-    onRetry: () -> Unit
+    onLoadMore: () -> Unit
 ) {
     val listState = rememberLazyListState()
-    if (state.hasMore && !state.loadingMore && state.loadMoreIssue == null) {
+    if (state.hasMore) {
         LaunchedEffect(listState, state.servers.size) {
             snapshotFlow {
                 val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -461,10 +476,7 @@ private fun ServerList(
         }
         if (state.hasMore) {
             item(key = "more-servers") {
-                val issue = state.loadMoreIssue
                 when {
-                    state.loadingMore -> ServerProgress()
-                    issue != null -> ServerIssueContent(issue, expanded, onRetry)
                     expanded -> TextButton(onClick = onLoadMore) { Text("Загрузить ещё") }
                     else -> IconButton(onClick = onLoadMore) {
                         Icon(Icons.Default.Refresh, contentDescription = "Загрузить ещё серверы")
@@ -982,7 +994,7 @@ private fun ServerScreenPreview() {
             onSortByNameChange = {},
             onRetryLoading = {},
             onLoadMore = {},
-            onRetryDetails = {},
+            sync = SyncState(),
             inviteToken = null,
             onAction = {},
             onSettingsClick = {}

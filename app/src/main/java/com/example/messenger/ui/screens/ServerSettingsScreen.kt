@@ -71,10 +71,12 @@ fun ServerSettingsScreen(
     var activeDialog by remember(server.id) { mutableStateOf<SettingsDialog?>(null) }
     val myRole = server.myRole()
 
+    val resolver = LocalContext.current.contentResolver
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.OpenDocument()
     ) { imageUri ->
         imageUri?.let {
+            runCatching { resolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             onAction(ServerAction.SetAvatar(server.id, it.toString()))
         }
     }
@@ -97,7 +99,7 @@ fun ServerSettingsScreen(
                         activeDialog = SettingsDialog.Rename(server.name)
                     },
                     onChangeAvatar = {
-                        imagePicker.launch("image/*")
+                        imagePicker.launch(arrayOf("image/*"))
                     }
                 )
             }

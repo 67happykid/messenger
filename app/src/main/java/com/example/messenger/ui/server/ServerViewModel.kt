@@ -1,23 +1,21 @@
 package com.example.messenger.ui.server
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.messenger.data.server.RemoteServerDataSource
-import com.example.messenger.data.server.ServerFailure
-import com.example.messenger.data.server.ServerRepository
-import com.example.messenger.data.server.ServerResult
-import com.example.messenger.data.server.createServerHttpClient
+import com.example.messenger.data.server.*
 import com.example.messenger.server.api.DEMO_SERVER_TOKEN
 import io.ktor.http.Url
-import java.time.Clock
+import java.io.IOException
 import java.time.Instant
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
 enum class ServerRole {
     OWNER,
@@ -36,6 +34,7 @@ data class ServerMember(
     val role: ServerRole
 )
 
+@Serializable
 data class ServerChannel(
     val id: Int,
     val name: String,
@@ -61,8 +60,7 @@ data class ServerUiState(
     val selectedChannelId: Int? = null,
     val messageDraft: String = "",
     val isMembersOpen: Boolean = false,
-    val notice: String? = null,
-    val detailStatus: ServerDetailStatus? = null
+    val notice: String? = null
 ) {
     val selectedServer: ServerInfo?
         get() = servers.firstOrNull { it.id == selectedServerId }
@@ -75,23 +73,17 @@ sealed interface ServerListUiState {
     data object Loading : ServerListUiState
     data class Content(
         val servers: List<ServerInfo>,
-        val hasMore: Boolean = false,
-        val loadingMore: Boolean = false,
-        val loadMoreIssue: ServerLoadIssue? = null
+        val hasMore: Boolean = false
     ) : ServerListUiState
     data object Empty : ServerListUiState
     data object EmptySearch : ServerListUiState
     data class Error(val issue: ServerLoadIssue) : ServerListUiState
 }
 
-sealed interface ServerDetailStatus {
-    data object Loading : ServerDetailStatus
-    data class Error(val issue: ServerLoadIssue) : ServerDetailStatus
-}
-
 data class ServerLoadIssue(val message: String, val action: String, val retryAt: Instant? = null)
 
 private fun ServerFailure.toIssue(): ServerLoadIssue = when (this) {
+    ServerFailure.Storage -> ServerLoadIssue("Ошибка записи в базу", "Повторить")
     ServerFailure.Unauthorized -> ServerLoadIssue("Сеанс истёк. Войдите снова.", "Войти снова")
     ServerFailure.NotFound -> ServerLoadIssue("Сервер не найден", "Обновить")
     is ServerFailure.Conflict -> ServerLoadIssue(
@@ -138,218 +130,179 @@ sealed interface ServerAction {
     data object NoticeShown : ServerAction
 }
 
+data class SyncState(
+    val updatedAt: Long? = null,
+    val refreshing: Boolean = false,
+    val stale: Boolean = false,
+    val issue: ServerLoadIssue? = null
+)
+
+private val Context.serverPreferences by preferencesDataStore("server_preferences")
+private val sortKey = booleanPreferencesKey("sort_by_name")
+
 class ServerViewModel internal constructor(
-    private val repository: ServerRepository,
-    private val signIn: () -> Unit,
-    private val clock: Clock = Clock.systemUTC()
-) : ViewModel() {
-    constructor() : this(LocalServerConnection.repository, LocalServerConnection::signIn)
-
+    application: Application,
+    private val repository: ServerRepository
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, LocalServerConnection.repository(application))
+    private val preferences = application.serverPreferences
     private val _uiState = MutableStateFlow(ServerUiState())
-    val uiState: StateFlow<ServerUiState> = _uiState.asStateFlow()
-
+    val uiState = _uiState.asStateFlow()
     private val _query = MutableStateFlow("")
-    val query: StateFlow<String> = _query.asStateFlow()
+    val query = _query.asStateFlow()
+    val sortByName = preferences.data.catch { error ->
+        if (error is IOException) emit(emptyPreferences()) else throw error
+    }.map { it[sortKey] ?: false }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    private val _sortByName = MutableStateFlow(false)
-    val sortByName: StateFlow<Boolean> = _sortByName.asStateFlow()
+    private val cache = MutableStateFlow<ServerCatalog?>(null)
+    private val _sync = MutableStateFlow(SyncState())
+    val sync = _sync.asStateFlow()
+    private val limit = MutableStateFlow(5)
+    private var failure: ServerFailure? = null
+    private var networkChecked = false
+    private var allowed = false
+    private var connected = false
+    private var loaded = false
+    private var lastAttempt: Long? = null
+    private var saving = false
 
-    private val _serverListState = MutableStateFlow<ServerListUiState>(ServerListUiState.Loading)
-    val serverListState: StateFlow<ServerListUiState> = _serverListState.asStateFlow()
+    val serverListState = combine(cache, query, sortByName, limit, sync) { catalog, text, sort, count, status ->
+        if (catalog == null) {
+            status.issue?.let { ServerListUiState.Error(it) } ?: ServerListUiState.Loading
+        } else {
+            val matches = catalog.search(text, sort)
+            when {
+                matches.isNotEmpty() -> ServerListUiState.Content(matches.take(count), matches.size > count)
+                text.isBlank() -> ServerListUiState.Empty
+                else -> ServerListUiState.EmptySearch
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ServerListUiState.Loading)
 
-    private var pageJob: Job? = null
-    private var detailJob: Job? = null
-    private var nextCursor: String? = null
-    private var listFailure: ServerFailure? = null
-    private var detailFailure: ServerFailure? = null
-    private var retryNotBefore: Instant? = null
-    private var detailId: Int? = null
-    private val hiddenServerIds = mutableSetOf<Int>()
-    private var started = false
+    init {
+        viewModelScope.launch {
+            repository.catalog.collect { catalog ->
+                cache.value = catalog
+                val servers = catalog?.servers.orEmpty()
+                _uiState.update { previous ->
+                    val next = previous.copy(servers = servers)
+                    when {
+                        next.selectedServer == null -> next.selectServer(null)
+                        next.selectedChannel?.type != ChannelType.TEXT -> next.closeChannel()
+                        else -> next
+                    }
+                }
+                loaded = true
+                checkFreshness()
+            }
+        }
+    }
 
-    fun start() {
-        if (started) return
-        started = true
-        loadFirst()
+    fun checkNetwork(permission: Boolean, available: Boolean) {
+        val restored = (!allowed || !connected) && permission && available
+        networkChecked = true
+        allowed = permission
+        connected = available
+        if (restored) lastAttempt = null
+        checkFreshness()
+    }
+
+    private fun checkFreshness() {
+        if (!loaded || !networkChecked) return
+        val now = System.currentTimeMillis()
+        val catalog = cache.value
+        val expired = catalog == null || catalog.isStale(now)
+        val issue = when {
+            !allowed -> ServerLoadIssue("Для обновления нужен доступ к локальной сети", "Разрешить доступ")
+            !connected -> ServerLoadIssue("Нет сети", "Повторить")
+            else -> failure?.toIssue()
+        }
+        _sync.update { it.copy(
+            updatedAt = catalog?.updatedAt, stale = expired || issue != null, issue = issue
+        ) }
+        val retryDue = lastAttempt?.let { now - it >= 30_000 || now < it } ?: true
+        if (allowed && connected && (expired || failure != null) && retryDue) retryLoading()
     }
 
     fun setQuery(value: String) {
-        val changed = value.trim() != _query.value.trim()
+        limit.value = 5
         _query.value = value
-        if (changed && started) loadFirst(debounce = true)
     }
 
     fun setSortByName(value: Boolean) {
-        if (value == _sortByName.value) return
-        _sortByName.value = value
-        if (started) loadFirst()
+        limit.value = 5
+        viewModelScope.launch {
+            try {
+                preferences.edit { it[sortKey] = value }
+            } catch (_: IOException) {
+                _uiState.update { it.copy(notice = "Не удалось сохранить сортировку") }
+            }
+        }
     }
+
+    fun loadMore() { limit.value += 5 }
 
     fun retryLoading() {
-        val failure = listFailure ?: return
-        if (!canRetry()) return
-        if (failure == ServerFailure.Unauthorized) signIn()
-        if (failure is ServerFailure.Conflict || _serverListState.value !is ServerListUiState.Content) {
-            loadFirst()
-        } else {
-            loadMore()
+        if (!allowed || !connected || sync.value.refreshing) return
+        if (sync.value.issue?.retryAt?.isAfter(Instant.now()) == true) return
+        if (failure == ServerFailure.Unauthorized) LocalServerConnection.signIn()
+        _sync.update { it.copy(refreshing = true, issue = null) }
+        viewModelScope.launch {
+            failure = repository.refresh()
+            lastAttempt = System.currentTimeMillis()
+            _sync.update { it.copy(refreshing = false) }
+            checkFreshness()
         }
     }
 
-    fun loadMore() {
-        val state = _serverListState.value as? ServerListUiState.Content ?: return
-        val cursor = nextCursor ?: return
-        if (state.loadingMore || !canRetry()) return
-        loadPage(cursor, state.servers)
-    }
-
-    private fun loadFirst(debounce: Boolean = false) {
-        pageJob?.cancel()
-        nextCursor = null
-        if (!canRetry()) {
-            val failure = ServerFailure.RateLimited(checkNotNull(retryNotBefore))
-            listFailure = failure
-            _serverListState.value = ServerListUiState.Error(failure.toIssue())
-            return
-        }
-        loadPage(cursor = null, previous = emptyList(), debounce = debounce)
-    }
-
-    private fun loadPage(cursor: String?, previous: List<ServerInfo>, debounce: Boolean = false) {
-        val text = _query.value.trim()
-        val sorted = _sortByName.value
-        listFailure = null
-        _serverListState.value = if (cursor == null) {
-            ServerListUiState.Loading
-        } else {
-            ServerListUiState.Content(previous, hasMore = true, loadingMore = true)
-        }
-
-        pageJob = viewModelScope.launch {
-            if (debounce) delay(300)
-            when (val result = repository.search(text, sorted, cursor)) {
-                is ServerResult.Success -> {
-                    nextCursor = result.value.nextCursor
-                    val servers = (previous + result.value.items).distinctBy { it.id }
-                        .filterNot { it.id in hiddenServerIds }
-                    _serverListState.value = when {
-                        servers.isNotEmpty() || nextCursor != null ->
-                            ServerListUiState.Content(servers, hasMore = nextCursor != null)
-                        text.isEmpty() -> ServerListUiState.Empty
-                        else -> ServerListUiState.EmptySearch
-                    }
-                }
-                is ServerResult.Failure -> {
-                    listFailure = result.error
-                    rememberRateLimit(result.error)
-                    val issue = result.error.toIssue()
-                    _serverListState.value = if (cursor == null) {
-                        ServerListUiState.Error(issue)
-                    } else {
-                        ServerListUiState.Content(previous, hasMore = true, loadMoreIssue = issue)
-                    }
-                }
-            }
-        }
-    }
-
-    fun retryDetails() {
-        val id = detailId ?: return
-        if (!canRetry()) return
-        if (detailFailure == ServerFailure.Unauthorized) signIn()
-        openServer(id)
-    }
-
-    private fun openServer(id: Int) {
-        detailJob?.cancel()
-        detailId = id
-        detailFailure = null
-
-        if (_uiState.value.servers.any { it.id == id }) {
-            _uiState.update { it.selectServer(id).copy(detailStatus = null) }
-            return
-        }
-        if (!canRetry()) {
-            showDetailFailure(ServerFailure.RateLimited(checkNotNull(retryNotBefore)))
-            return
-        }
-
-        _uiState.update { it.selectServer(null).copy(detailStatus = ServerDetailStatus.Loading) }
-        detailJob = viewModelScope.launch {
-            when (val result = repository.details(id)) {
-                is ServerResult.Success -> _uiState.update { state ->
-                    state.copy(servers = state.servers + result.value, detailStatus = null).selectServer(id)
-                }
-                is ServerResult.Failure -> showDetailFailure(result.error)
-            }
-        }
-    }
-
-    private fun showDetailFailure(error: ServerFailure) {
-        detailFailure = error
-        rememberRateLimit(error)
-        _uiState.update { it.selectServer(null).copy(detailStatus = ServerDetailStatus.Error(error.toIssue())) }
-    }
-
-    private fun canRetry(): Boolean = retryNotBefore?.isAfter(clock.instant()) != true
-
-    private fun rememberRateLimit(error: ServerFailure) {
-        if (error is ServerFailure.RateLimited) {
-            retryNotBefore = maxOf(retryNotBefore ?: Instant.MIN, error.retryAt)
-        }
+    fun offlineNotice() {
+        _uiState.update { it.copy(notice = "Для управления сервером восстановите связь и обновите данные") }
     }
 
     fun onAction(action: ServerAction) {
-        when (action) {
-            is ServerAction.SelectServer -> {
-                openServer(action.id)
-                return
-            }
-            ServerAction.CloseServer -> {
-                detailJob?.cancel()
-                detailId = null
-                detailFailure = null
-            }
-            else -> Unit
-        }
-
         val before = _uiState.value
-        _uiState.update { currentState ->
+        val next = with(before) {
             when (action) {
-                is ServerAction.SelectServer -> currentState
-                is ServerAction.SelectChannel -> currentState.selectChannel(action.id)
-                ServerAction.CloseChannel -> currentState.closeChannel()
-                ServerAction.CloseServer -> currentState.selectServer(null).copy(detailStatus = null)
-
-                is ServerAction.DraftChanged -> currentState.copy(messageDraft = action.value)
-                is ServerAction.MembersOpen -> currentState.copy(isMembersOpen = action.value)
-
-                is ServerAction.RenameServer -> currentState.renameServer(action)
-                is ServerAction.SetAvatar -> currentState.setAvatar(action)
-                is ServerAction.CreateChannel -> currentState.createChannel(action)
-                is ServerAction.EditChannel -> currentState.editChannel(action)
-                is ServerAction.DeleteChannel -> currentState.deleteChannel(action)
-                is ServerAction.ChangeRole -> currentState.changeRole(action)
-                is ServerAction.KickMember -> currentState.kickMember(action)
-                is ServerAction.LeaveServer -> currentState.leaveServer(action.serverId)
-                is ServerAction.DeleteServer -> currentState.deleteServer(action.serverId)
-
-                ServerAction.NoticeShown -> currentState.copy(notice = null)
+                is ServerAction.SelectServer -> selectServer(action.id)
+                is ServerAction.SelectChannel -> selectChannel(action.id)
+                ServerAction.CloseChannel -> closeChannel()
+                ServerAction.CloseServer -> selectServer(null)
+                is ServerAction.DraftChanged -> copy(messageDraft = action.value)
+                is ServerAction.MembersOpen -> copy(isMembersOpen = action.value)
+                ServerAction.NoticeShown -> copy(notice = null)
+                is ServerAction.RenameServer -> renameServer(action)
+                is ServerAction.SetAvatar -> setAvatar(action)
+                is ServerAction.CreateChannel -> createChannel(action)
+                is ServerAction.EditChannel -> editChannel(action)
+                is ServerAction.DeleteChannel -> deleteChannel(action)
+                is ServerAction.ChangeRole -> changeRole(action)
+                is ServerAction.KickMember -> kickMember(action)
+                is ServerAction.LeaveServer -> leaveServer(action.serverId)
+                is ServerAction.DeleteServer -> deleteServer(action.serverId)
             }
         }
-        val serverId = when (action) {
-            is ServerAction.DeleteServer -> action.serverId
-            is ServerAction.LeaveServer -> action.serverId
-            else -> return
+        if (before.servers == next.servers) {
+            _uiState.value = next
+            return
         }
-        if (before.servers.any { it.id == serverId } && _uiState.value.servers.none { it.id == serverId }) {
-            hiddenServerIds += serverId
-            _serverListState.update { state ->
-                if (state is ServerListUiState.Content) {
-                    state.copy(servers = state.servers.filterNot { it.id == serverId })
-                } else {
-                    state
+        if (!allowed || !connected || saving || failure != null) {
+            _uiState.update { it.copy(notice = if (saving) "Сохранение…" else "Для изменений обновите данные при наличии сети") }
+            return
+        }
+        val updated = next.servers.associateBy { it.id }
+        val original = before.servers.first { it != updated[it.id] }
+        saving = true
+        viewModelScope.launch {
+            try {
+                val error = repository.saveChanges(original, updated[original.id])
+                if (error != null) {
+                    failure = error
+                    lastAttempt = System.currentTimeMillis()
+                    checkFreshness()
+                    _uiState.update { it.copy(notice = "Изменения не сохранены. " + error.toIssue().message) }
                 }
+            } finally {
+                saving = false
             }
         }
     }
@@ -359,11 +312,15 @@ private object LocalServerConnection {
     private val endpoint = Url("http://127.0.0.1:8080/api/")
     @Volatile private var token = DEMO_SERVER_TOKEN
     private val client = createServerHttpClient(endpoint, { token })
-    val repository = ServerRepository(RemoteServerDataSource(client, endpoint))
+    private var instance: ServerRepository? = null
 
-    fun signIn() {
-        token = DEMO_SERVER_TOKEN
-    }
+    @Synchronized
+    fun repository(context: Context): ServerRepository = instance ?: ServerRepository(
+        ServerApi(RemoteServerDataSource(client, endpoint)),
+        LocalServerDataSource(ServerDatabase.open(context.applicationContext))
+    ).also { instance = it }
+
+    fun signIn() { token = DEMO_SERVER_TOKEN }
 }
 
 private fun ServerUiState.selectServer(serverId: Int?): ServerUiState {

@@ -8,6 +8,7 @@ internal sealed interface ServerResult<out T> {
 }
 
 internal sealed interface ServerFailure {
+    data object Storage : ServerFailure
     data object Unauthorized : ServerFailure
     data object NotFound : ServerFailure
     data class Conflict(val staleCursor: Boolean) : ServerFailure

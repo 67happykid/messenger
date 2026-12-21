@@ -8,7 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleStartEffect
-import com.example.messenger.MessengerApplication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +42,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
-import com.example.messenger.domain.NetworkError
+import com.example.messenger.domain.message.MessageError
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,13 +65,22 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.ui.text.style.TextAlign
-import com.example.messenger.ui.theme.AppTheme
 import com.example.messenger.ui.viewmodel.PrivateMessagesViewModel
 
 private const val HISTORY_PREFETCH_DISTANCE = 10
 
+data class MessageColors(
+    val mainBackground: Color,
+    val layoutBackground: Color,
+    val textColor: Color,
+    val foundMessBackground: Color,
+    val messageBackground: Color,
+    val searchField: Color
+)
+
 @Composable
 fun PrivateMessagesScreen(
+    colors: MessageColors,
     viewModel: PrivateMessagesViewModel,
     onSettingsClick: () -> Unit = {},
     onProfileClick: () -> Unit = {},
@@ -82,15 +90,9 @@ fun PrivateMessagesScreen(
     onBackClick: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val notifications = (LocalContext.current.applicationContext as MessengerApplication)
-        .container.messageNotifications
     LifecycleStartEffect(viewModel) {
-        viewModel.visible = true
-        notifications.setVisible(viewModel.chatId, true)
-        onStopOrDispose {
-            viewModel.visible = false
-            notifications.setVisible(viewModel.chatId, false)
-        }
+        viewModel.onVisibilityChanged(true)
+        onStopOrDispose { viewModel.onVisibilityChanged(false) }
     }
     val listState = rememberLazyListState()
     val searchListState = rememberLazyListState()
@@ -117,7 +119,7 @@ fun PrivateMessagesScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppTheme.colors.mainBackground)
+            .background(colors.mainBackground)
             .imePadding()
     ) {
         Column(
@@ -132,7 +134,7 @@ fun PrivateMessagesScreen(
                 modifier = Modifier
                     .height(108.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(AppTheme.colors.layoutBackground),
+                    .background(colors.layoutBackground),
             ) {
                 Row(
                     modifier = Modifier
@@ -145,12 +147,12 @@ fun PrivateMessagesScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Назад к списку чатов",
-                            tint = AppTheme.colors.textColor
+                            tint = colors.textColor
                         )
                     }
                     Text(
                         text = chatTitle,
-                        color = AppTheme.colors.textColor,
+                        color = colors.textColor,
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -175,7 +177,7 @@ fun PrivateMessagesScreen(
                         Icon(
                             imageVector = Icons.Default.CallEnd,
                             contentDescription = "Settings",
-                            tint = AppTheme.colors.textColor,
+                            tint = colors.textColor,
                             modifier = Modifier
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                                 .size(24.dp)
@@ -195,7 +197,7 @@ fun PrivateMessagesScreen(
                             .width(160.dp)
                             .height(36.dp)
                             .clip(RoundedCornerShape(32.dp))
-                            .background(AppTheme.colors.searchField),
+                            .background(colors.searchField),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -203,7 +205,7 @@ fun PrivateMessagesScreen(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search",
-                            tint = AppTheme.colors.textColor,
+                            tint = colors.textColor,
                             modifier = Modifier
                                 .size(16.dp)
                         )
@@ -212,7 +214,7 @@ fun PrivateMessagesScreen(
                             onValueChange = viewModel::updateSearchQuery,
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodySmall.copy(
-                                color = AppTheme.colors.textColor,
+                                color = colors.textColor,
                             ),
                             modifier = Modifier.weight(1f),
                             decorationBox = { innerTextField ->
@@ -220,7 +222,7 @@ fun PrivateMessagesScreen(
                                     if (state.searchQuery.isEmpty()) {
                                         Text(
                                             "Search",
-                                            color = AppTheme.colors.textColor,
+                                            color = colors.textColor,
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 1
                                         )
@@ -237,7 +239,7 @@ fun PrivateMessagesScreen(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Очистить поиск",
-                                    tint = AppTheme.colors.textColor,
+                                    tint = colors.textColor,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -249,13 +251,13 @@ fun PrivateMessagesScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(AppTheme.colors.layoutBackground),
+                            .background(colors.layoutBackground),
                         onClick = onCallClick
                     ) {
                         Icon(
                             imageVector = Icons.Default.Call,
                             contentDescription = "Settings",
-                            tint = AppTheme.colors.textColor,
+                            tint = colors.textColor,
                             modifier = Modifier
                                 .padding(horizontal = 6.dp, vertical = 6.dp)
                                 .size(24.dp)
@@ -267,13 +269,13 @@ fun PrivateMessagesScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(AppTheme.colors.layoutBackground),
+                            .background(colors.layoutBackground),
                         onClick = onVideocallClick
                     ) {
                         Icon(
                             imageVector = Icons.Default.Videocam,
                             contentDescription = "Settings",
-                            tint = AppTheme.colors.textColor,
+                            tint = colors.textColor,
                             modifier = Modifier
                                 .padding(horizontal = 6.dp, vertical = 6.dp)
                                 .size(24.dp)
@@ -284,13 +286,13 @@ fun PrivateMessagesScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(AppTheme.colors.layoutBackground),
+                            .background(colors.layoutBackground),
                         onClick = viewModel::refreshMessages
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Settings",
-                            tint = AppTheme.colors.textColor,
+                            tint = colors.textColor,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -308,7 +310,7 @@ fun PrivateMessagesScreen(
                         Icon(
                             imageVector = Icons.Default.Settings,
                             contentDescription = "Settings",
-                            tint = AppTheme.colors.textColor,
+                            tint = colors.textColor,
                             modifier = Modifier
                                 .size(24.dp)
                         )
@@ -323,10 +325,10 @@ fun PrivateMessagesScreen(
                     }.joinToString(" · "),
                     modifier = Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(AppTheme.colors.layoutBackground)
+                        .background(colors.layoutBackground)
                         .padding(vertical = 8.dp),
                     textAlign = TextAlign.Center,
-                    color = AppTheme.colors.textColor
+                    color = colors.textColor
                 )
             }
             val lastSync = state.lastSyncMillis
@@ -334,21 +336,21 @@ fun PrivateMessagesScreen(
                     System.currentTimeMillis() - lastSync >= PrivateMessagesViewModel.CACHE_TTL_MS
             val offline = state.syncError.isConnectionProblem()
             if (offline && lastSync == null && state.messages.isEmpty()) {
-                Text("Нет сети, история ещё не загружена", color = AppTheme.colors.textColor,
+                Text("Нет сети, история ещё не загружена", color = colors.textColor,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(AppTheme.colors.layoutBackground)
+                        .background(colors.layoutBackground)
                         .padding(vertical = 8.dp)
                 )
             } else if (offline || cacheStale) {
-                Text("История переписки могла устареть", color = AppTheme.colors.textColor,
+                Text("История переписки могла устареть", color = colors.textColor,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(AppTheme.colors.layoutBackground)
+                        .background(colors.layoutBackground)
                         .padding(vertical = 8.dp)
                 )
             }
@@ -363,7 +365,7 @@ fun PrivateMessagesScreen(
                     .fillMaxSize()
                     .weight(1f)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(AppTheme.colors.layoutBackground)
+                    .background(colors.layoutBackground)
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -404,9 +406,9 @@ fun PrivateMessagesScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(
                                         if (message.isFromMe)
-                                            AppTheme.colors.foundMessBackground
+                                            colors.foundMessBackground
                                         else
-                                            AppTheme.colors.messageBackground
+                                            colors.messageBackground
                                     )
                             )
                             {
@@ -454,7 +456,7 @@ fun PrivateMessagesScreen(
                                         if (message.id in state.pendingIds) append(" · (@)")
                                         if (message.id in state.failedIds) append(" · Не отправлено")
                                     },
-                                    color = AppTheme.colors.textColor,
+                                    color = colors.textColor,
                                     style = MaterialTheme.typography.bodyLarge,
                                     modifier = Modifier
                                         .padding(horizontal = 16.dp, vertical = 16.dp),
@@ -471,7 +473,7 @@ fun PrivateMessagesScreen(
                 } else if (!isSearching && state.isLoadingMessages) {
                     Text(
                         text = "Загрузка сообщений…",
-                        color = AppTheme.colors.textColor,
+                        color = colors.textColor,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(8.dp)
@@ -482,7 +484,7 @@ fun PrivateMessagesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(AppTheme.colors.layoutBackground)
+                    .background(colors.layoutBackground)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -491,7 +493,7 @@ fun PrivateMessagesScreen(
                         .weight(1f)
                         .heightIn(min = 36.dp, max = 120.dp)
                         .clip(RoundedCornerShape(32.dp))
-                        .background(AppTheme.colors.searchField)
+                        .background(colors.searchField)
                         .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -500,7 +502,7 @@ fun PrivateMessagesScreen(
                     BasicTextField(
                         value = state.messageQuery,
                         onValueChange = viewModel::updateMessageQuery,
-                        textStyle = TextStyle(color = AppTheme.colors.textColor, fontSize = 13.sp),
+                        textStyle = TextStyle(color = colors.textColor, fontSize = 13.sp),
                         modifier = Modifier
                             .fillMaxWidth(),
                         decorationBox = { innerTextField ->
@@ -508,7 +510,7 @@ fun PrivateMessagesScreen(
                                 if (state.messageQuery.isEmpty()) {
                                     Text(
                                         "Write message",
-                                        color = AppTheme.colors.textColor,
+                                        color = colors.textColor,
                                         style = MaterialTheme.typography.bodySmall,
                                         maxLines = 6
                                     )
@@ -533,7 +535,7 @@ fun PrivateMessagesScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Отправить сообщение",
-                        tint = AppTheme.colors.textColor,
+                        tint = colors.textColor,
                         modifier = Modifier
                             .padding(horizontal = 6.dp, vertical = 6.dp)
                             .size(24.dp)
@@ -544,5 +546,5 @@ fun PrivateMessagesScreen(
     }
 }
 
-private fun NetworkError?.isConnectionProblem(): Boolean =
-    this == NetworkError.Connection || this == NetworkError.Timeout
+private fun MessageError?.isConnectionProblem(): Boolean =
+    this == MessageError.Connection || this == MessageError.Timeout

@@ -75,7 +75,8 @@ internal fun messengerMigrations(
     MIGRATION_2_3,
     messageMigration2To4(legacy),
     messageMigration3To5(legacy),
-    MIGRATION_4_5
+    MIGRATION_4_5,
+    MIGRATION_5_6
 )
 
 internal fun messageMigration3To5(
@@ -89,5 +90,15 @@ internal fun messageMigration3To5(
 val MIGRATION_4_5 = object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {
         MIGRATION_2_3.migrate(db)
+    }
+}
+
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_2_3.migrate(db)
+        val hasNotices = db.query(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_notices'"
+        ).use { it.moveToFirst() }
+        if (!hasNotices) MESSAGE_MIGRATION_4_5.migrate(db)
     }
 }

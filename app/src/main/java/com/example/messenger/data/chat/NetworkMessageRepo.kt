@@ -1,6 +1,7 @@
 package com.example.messenger.data.chat
 
 import com.example.messenger.data.network.ChatApi
+import com.example.messenger.data.network.MessageRemoteDataSource
 import com.example.messenger.data.network.RemoteChatDataSource
 import com.example.messenger.data.network.dto.MessageDto
 import com.example.messenger.data.network.dto.SendMessageDto
@@ -29,7 +30,7 @@ class NetworkMessageRepo(
     scope: CoroutineScope,
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
     startMemoryOutbox: Boolean = true
-) {
+) : MessageRemoteDataSource {
     private val queue = MutableStateFlow<List<QueuedMessage>>(emptyList())
     val outbox = queue.asStateFlow()
     private val delivered = MutableStateFlow<Map<Int, List<RemoteMessage>>>(emptyMap())
@@ -57,8 +58,13 @@ class NetworkMessageRepo(
         }
     }
 
-    suspend fun load(chatId: Int, before: Long? = null, after: Long? = null, query: String? = null, generation: String? = null):
-            LoadResult<RemoteMessagePage> = request {
+    override suspend fun load(
+        chatId: Int,
+        before: Long?,
+        after: Long?,
+        query: String?,
+        generation: String?
+    ): LoadResult<RemoteMessagePage> = request {
         api.getMessages(chatId, before, after, query, if (after == null) 20 else UPDATE_LIMIT, generation)
     }.let { result ->
         when (result) {
@@ -69,10 +75,10 @@ class NetworkMessageRepo(
         }
     }
 
-    suspend fun sendNow(
+    override suspend fun sendNow(
         chatId: Int,
         message: ChatMessage,
-        onUncertain: () -> Unit = {}
+        onUncertain: () -> Unit
     ): LoadResult<RemoteMessage> =
         when (val result = request(onUncertain) { api.sendMessage(chatId, SendMessageDto(message.id, message.text)) }) {
             is LoadResult.Success -> LoadResult.Success(result.value.toDomain())

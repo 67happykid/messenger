@@ -1,6 +1,5 @@
 package com.example.messenger
 
-import android.content.Intent
 import android.Manifest
 import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,7 +9,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.messenger.background.CHAT_ID
 import com.example.messenger.background.OPEN_CHAT
 import com.example.messenger.background.PROFILE
+import com.example.messenger.background.MessageSyncScheduler
+import com.example.messenger.data.sync.MessageSyncCoordinator
 import kotlinx.coroutines.launch
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -29,8 +31,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.messenger.ui.settings.AppSettingsViewModel
 import com.example.messenger.data.user.DemoUserRepo
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import com.example.messenger.background.ChatSyncScheduler
+import com.example.messenger.data.network.DemoSession
+import com.example.messenger.domain.ChatRepo
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject lateinit var chatRepo: ChatRepo
+
+    @Inject
+    lateinit var chatSyncScheduler: ChatSyncScheduler
+
+    @Inject
+    lateinit var demoSession: DemoSession
+
+    @Inject lateinit var messageSync: MessageSyncCoordinator
+    @Inject lateinit var messageScheduler: MessageSyncScheduler
+    @Inject lateinit var settingsRepo: SettingsRepo
 
     private var notificationChatId by mutableStateOf<Int?>(null)
     private val requestNotifications = registerForActivityResult(
@@ -38,10 +58,6 @@ class MainActivity : ComponentActivity() {
     ) {}
 
     private var inviteToken by mutableStateOf<String?>(null)
-
-    private val settingsRepo by lazy {
-        SettingsRepo(applicationContext)
-    }
 
     private val userRepo by lazy {
         DemoUserRepo(applicationContext)
@@ -58,7 +74,7 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                (application as MessengerApplication).container.pollOtherChats()
+                messageSync.pollOtherChats()
             }
         }
 
@@ -119,9 +135,9 @@ class MainActivity : ComponentActivity() {
                     onDynamicColorChange = settingsViewModel::setDynamicColor,
 
                     userRepo = userRepo,
-                    chatRepo = (application as MessengerApplication).container.chatRepo,
-                    chatSyncScheduler = (application as MessengerApplication).container.chatSyncScheduler,
-                    onChatReauthorize = (application as MessengerApplication).container::reauthorizeDemo,
+                    chatRepo = chatRepo,
+                    chatSyncScheduler = chatSyncScheduler,
+                    onChatReauthorize = demoSession::reauthorize,
 
                     privacy = settings.privacy,
                     onShowOnlineStatusChange = settingsViewModel::setShowOnlineStatus,
@@ -169,7 +185,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent?.action == OPEN_CHAT &&
-            intent.getStringExtra(PROFILE) == (application as MessengerApplication).container.scheduler.profile
+            intent.getStringExtra(PROFILE) == messageScheduler.profile
         ) {
             notificationChatId = intent.getIntExtra(CHAT_ID, -1).takeIf { it > 0 }
             intent.removeExtra(CHAT_ID)

@@ -92,4 +92,5 @@ dependencies {
     implementation(libs.androidx.hilt.compose)
     implementation(libs.androidx.hilt.work)
     ksp(libs.androidx.hilt.compiler)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

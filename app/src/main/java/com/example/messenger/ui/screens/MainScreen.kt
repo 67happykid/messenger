@@ -67,6 +67,8 @@ import com.example.messenger.domain.ChatSnapshot
 import com.example.messenger.ui.state.MainResult
 import com.example.messenger.ui.state.MainOperationState
 import com.example.messenger.domain.NetworkError
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 @Composable
 fun MainScreen(
@@ -304,7 +306,10 @@ fun MainScreen(
                                     ) {
                                         Checkbox(
                                             checked = uiState.onlyFavorites,
-                                            onCheckedChange = onOnlyFavoritesChange
+                                            onCheckedChange = onOnlyFavoritesChange,
+                                            modifier = Modifier.semantics {
+                                                contentDescription = "Только избранные"
+                                            }
                                         )
 
                                         if (!isServersExpanded) {

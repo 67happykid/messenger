@@ -1,5 +1,7 @@
 package com.example.messenger.data.server
 
+import com.example.messenger.server.api.ServerPatch
+import com.example.messenger.server.api.ServerChannelDto
 import androidx.room.withTransaction
 import com.example.messenger.ui.server.*
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +53,7 @@ private fun ServerWithDetails.toDomain(): ServerInfo? {
 }
 
 internal class LocalServerDataSource(private val db: ServerDatabase) {
-    private val dao = db.servers()
+    val dao = db.servers()
     val catalog = dao.observe().map { snapshot ->
         snapshot?.let {
             ServerCatalog(it.servers.sortedBy { row -> row.server.position }.mapNotNull { row ->
@@ -60,7 +62,25 @@ internal class LocalServerDataSource(private val db: ServerDatabase) {
         }
     }.flowOn(Dispatchers.Default)
 
-    suspend fun replace(servers: List<ServerInfo>, timestamp: Long) = db.withTransaction {
+    fun patch(row: EditEntity): ServerPatch {
+        val edit = row.changes()
+        return ServerPatch(edit.hidden, edit.name, edit.channels.mapValues { (_, channel) ->
+            channel?.let { ServerChannelDto(it.id, it.name, it.type.name, it.category) }
+        }, edit.roles.mapValues { it.value?.name })
+    }
+
+    suspend fun replace(
+        servers: List<ServerInfo>, timestamp: Long, sent: List<EditEntity> = emptyList(),
+        success: SyncOperation? = null
+    ) = db.withTransaction {
+        // Подтверждаем только ту версию правок, которую отправили. URI аватара доступен лишь на этом устройстве.
+        for (row in sent) {
+            if (dao.edit(row.serverId) != row) continue
+            val avatar = row.changes().avatar
+            if (avatar == null || row.changes().hidden) dao.removeEdit(row.serverId)
+            else dao.saveEdit(EditEntity(row.serverId, Json.encodeToString(LocalChanges(avatar = avatar))))
+        }
+        if (success != null) dao.record(success)
         dao.clearServers()
         dao.insertServers(servers.mapIndexed { position, s ->
             ServerEntity(s.id, s.name, s.avatarUri, position)
@@ -101,6 +121,6 @@ internal class LocalServerDataSource(private val db: ServerDatabase) {
                 channels = channels, roles = roles
             )
         }
-        dao.saveEdit(EditEntity(before.id, Json.encodeToString(changes)))
+        dao.saveEdit(EditEntity(before.id, Json.encodeToString(changes), pending = true))
     }
 }

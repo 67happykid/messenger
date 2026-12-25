@@ -2,9 +2,10 @@ package com.example.messenger.ui.navigation
 
 import android.Manifest
 import android.net.ConnectivityManager
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -69,14 +70,15 @@ fun ServerNavigation(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         canUseNetwork = hasLocalNetworkAccess()
     }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val network = remember(context) { context.getSystemService(ConnectivityManager::class.java) }
-    LaunchedEffect(canUseNetwork, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                viewModel.checkNetwork(canUseNetwork, network?.activeNetwork != null)
-                delay(3_000)
-            }
+    ObserveServerNetwork(canUseNetwork, viewModel)
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var askedNotifications by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(canUseNetwork) {
+        if (canUseNetwork && Build.VERSION.SDK_INT >= 33 && !askedNotifications &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askedNotifications = true
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -115,6 +117,7 @@ fun ServerNavigation(
             onBack = ::goBack,
             entryProvider = entryProvider {
                 entry<ServersRoute> {
+                    LaunchedEffect(canUseNetwork) { viewModel.opened(canUseNetwork) }
                     val serverListState by viewModel.serverListState.collectAsStateWithLifecycle()
                     val query by viewModel.query.collectAsStateWithLifecycle()
                     val sortByName by viewModel.sortByName.collectAsStateWithLifecycle()
@@ -128,18 +131,13 @@ fun ServerNavigation(
                         onQueryChange = viewModel::setQuery,
                         onSortByNameChange = viewModel::setSortByName,
                         onRetryLoading = {
-                            if (canUseNetwork) {
-                                viewModel.checkNetwork(true, network?.activeNetwork != null)
-                                viewModel.retryLoading()
-                            } else requestLocalNetworkAccess()
+                            if (canUseNetwork) viewModel.retryLoading() else requestLocalNetworkAccess()
                         },
+                        onCancelSync = viewModel::cancelSync,
                         onLoadMore = viewModel::loadMore,
                         inviteToken = inviteToken,
                         onAction = viewModel::onAction,
-                        onSettingsClick = { serverId ->
-                            if (sync.issue == null) backStack.add(ServerSettingsRoute(serverId))
-                            else viewModel.offlineNotice()
-                        },
+                        onSettingsClick = { backStack.add(ServerSettingsRoute(it)) },
                         onAppSettingsClick = onAppSettingsClick
                     )
                 }
@@ -162,5 +160,30 @@ fun ServerNavigation(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
         )
+    }
+}
+
+@Composable
+internal fun ObserveServerNetwork(allowed: Boolean, viewModel: ServerViewModel) {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(ConnectivityManager::class.java) }
+    LifecycleResumeEffect(manager, allowed, viewModel) {
+        var listening = true
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (listening) viewModel.checkNetwork(allowed, true)
+            }
+
+            override fun onLost(network: Network) {
+                if (listening) viewModel.checkNetwork(allowed, false)
+            }
+        }
+        manager.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+        // Пока экран был в фоне, сеть могла измениться без события для интерфейса.
+        viewModel.checkNetwork(allowed, manager.activeNetwork != null)
+        onPauseOrDispose {
+            listening = false
+            manager.unregisterNetworkCallback(callback)
+        }
     }
 }

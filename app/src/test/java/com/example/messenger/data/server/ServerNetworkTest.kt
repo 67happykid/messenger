@@ -1,5 +1,6 @@
 package com.example.messenger.data.server
 
+import com.example.messenger.server.api.ServerPatch
 import com.example.messenger.ui.server.ChannelType
 import com.example.messenger.ui.server.ServerRole
 import io.ktor.client.HttpClient
@@ -38,6 +39,27 @@ class ServerNetworkTest {
     fun stopServer() {
         client.close()
         server.shutdown()
+    }
+
+    @Test fun uploadsPendingEditsAndValidatesReceipt() = runBlocking {
+        val edits = mapOf(1 to ServerPatch(name = "Study"))
+        server.enqueue(json(body = """{"accepted":1}"""))
+        assertTrue(api.send(edits) is ServerResult.Success)
+        val request = request()
+        assertEquals("PUT", request.method)
+        assertEquals("/api/changes", request.path)
+        assertTrue(request.body.readUtf8().contains("Study"))
+        server.enqueue(json(body = """{"accepted":0}"""))
+        assertEquals(ServerFailure.InvalidData, api.send(edits).failure())
+    }
+
+    @Test fun onlyTemporaryErrorsAreRetried() {
+        assertTrue(ServerFailure.ServerError.retryable())
+        assertTrue(ServerFailure.TimedOut.retryable())
+        assertTrue(ServerFailure.RateLimited(now).retryable())
+        assertFalse(ServerFailure.InvalidData.retryable())
+        assertFalse(ServerFailure.Unauthorized.retryable())
+        assertFalse(ServerFailure.Conflict(false).retryable())
     }
 
     @Test
@@ -84,7 +106,7 @@ class ServerNetworkTest {
             Triple(409, """{"code":"STALE_CURSOR"}""", ServerFailure.Conflict(true)),
             Triple(409, "bad body", ServerFailure.Conflict(false)),
             Triple(500, "<html>internal error</html>", ServerFailure.ServerError),
-            Triple(418, "", ServerFailure.Unavailable)
+            Triple(418, "", ServerFailure.InvalidData)
         )
         for ((status, body, expected) in scenarios) {
             server.enqueue(json(status, body))

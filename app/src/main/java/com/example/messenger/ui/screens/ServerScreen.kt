@@ -30,7 +30,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -98,6 +100,7 @@ fun ServerScreen(
     onQueryChange: (String) -> Unit,
     onSortByNameChange: (Boolean) -> Unit,
     onRetryLoading: () -> Unit,
+    onCancelSync: () -> Unit,
     onLoadMore: () -> Unit,
     sync: SyncState,
     inviteToken: String?,
@@ -165,6 +168,7 @@ fun ServerScreen(
                 onQueryChange = onQueryChange,
                 onSortByNameChange = onSortByNameChange,
                 onRetryLoading = onRetryLoading,
+                onCancelSync = onCancelSync,
                 onLoadMore = onLoadMore,
                 sync = sync,
                 onSelect = { serverId ->
@@ -290,6 +294,7 @@ private fun ServerListPanel(
     onQueryChange: (String) -> Unit,
     onSortByNameChange: (Boolean) -> Unit,
     onRetryLoading: () -> Unit,
+    onCancelSync: () -> Unit,
     onLoadMore: () -> Unit,
     sync: SyncState,
     onSelect: (Int) -> Unit
@@ -320,7 +325,7 @@ private fun ServerListPanel(
             }
         }
 
-        if (state !is ServerListUiState.Error && state != ServerListUiState.Loading) {
+        if (sync.refreshing || (state !is ServerListUiState.Error && state != ServerListUiState.Loading)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -335,7 +340,7 @@ private fun ServerListPanel(
                         text = listOfNotNull(
                             sync.issue?.message,
                             if (sync.stale) "Данные могут быть устаревшими" else null,
-                            if (sync.refreshing) "Обновление…" else time?.let { "Обновлено $it" }
+                            if (sync.refreshing) sync.progress else time?.let { "Обновлено $it" }
                         ).joinToString("\n"),
                         modifier = Modifier.weight(1f).padding(start = 6.dp),
                         style = MaterialTheme.typography.bodySmall,
@@ -343,7 +348,14 @@ private fun ServerListPanel(
                     )
                 }
                 if (sync.refreshing) {
-                    CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp))
+                    if (expanded) {
+                        CircularProgressIndicator(Modifier.size(18.dp))
+                        TextButton(onClick = onCancelSync) { Text("Отменить") }
+                    } else {
+                        IconButton(onClick = onCancelSync) {
+                            Icon(Icons.Default.Close, "Отменить синхронизацию")
+                        }
+                    }
                 } else {
                     IconButton(onClick = onRetryLoading) {
                         Icon(
@@ -479,7 +491,7 @@ private fun ServerList(
                 when {
                     expanded -> TextButton(onClick = onLoadMore) { Text("Загрузить ещё") }
                     else -> IconButton(onClick = onLoadMore) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Загрузить ещё серверы")
+                        Icon(Icons.Default.ArrowDownward, contentDescription = "Показать ещё серверы")
                     }
                 }
             }
@@ -993,6 +1005,7 @@ private fun ServerScreenPreview() {
             onQueryChange = {},
             onSortByNameChange = {},
             onRetryLoading = {},
+            onCancelSync = {},
             onLoadMore = {},
             sync = SyncState(),
             inviteToken = null,

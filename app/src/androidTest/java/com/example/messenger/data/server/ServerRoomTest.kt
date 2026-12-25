@@ -36,6 +36,22 @@ class ServerRoomTest {
 
     @After fun close() { db.close() }
 
+    @Test fun editDuringUploadIsNotLost() = runBlocking {
+        local.replace(listOf(sample), 1)
+        val first = sample.copy(name = "Первое")
+        local.saveChanges(sample, first)
+        val sent = db.servers().pending()
+        assertEquals("Первое", local.patch(sent.single()).name)
+        local.saveChanges(first, first.copy(name = "Второе"))
+        local.replace(listOf(first), 2, sent, SyncOperation("first", SyncStatus.SUCCESS))
+        assertEquals("Второе", local.catalog.first()!!.servers.single().name)
+        val next = db.servers().pending()
+        assertEquals("Второе", local.patch(next.single()).name)
+        local.replace(listOf(first.copy(name = "Второе")), 3, next)
+        assertTrue(db.servers().pending().isEmpty())
+        assertEquals(SyncStatus.SUCCESS, db.servers().observeSync().first()!!.status)
+    }
+
     @Test fun migrationKeepsRelations() = runBlocking {
         val name = "migration-lab9.db"
         migration.createDatabase(name, 1).apply {
@@ -45,7 +61,7 @@ class ServerRoomTest {
             execSQL("INSERT INTO members VALUES (1, 1, 'Вы', 'OWNER', 0)")
             close()
         }
-        migration.runMigrationsAndValidate(name, 2, true, ServerDatabase.MIGRATION_1_2).close()
+        migration.runMigrationsAndValidate(name, 3, true, ServerDatabase.MIGRATION_1_2, ServerDatabase.MIGRATION_2_3).close()
         val disk = ServerDatabase.open(context, name)
         try {
             val cached = LocalServerDataSource(disk).catalog.first()!!
@@ -134,14 +150,15 @@ class ServerRoomTest {
                 assertEquals(sample, vm.uiState.first { it.servers.isNotEmpty() }.servers.single())
                 assertEquals(0, server.requestCount)
                 server.enqueue(MockResponse().setBody("""{"items":[]}"""))
+                assertTrue(repository.needsSync())
                 withContext(Dispatchers.Main) { vm.checkNetwork(true, true) }
+                assertNull(repository.refresh())
                 vm.sync.first { !it.stale && !it.refreshing && (it.updatedAt ?: 0) > 1 }
                 vm.serverListState.first { it == ServerListUiState.Empty }
-                withContext(Dispatchers.Main) { vm.checkNetwork(true, true) }
+                assertFalse(repository.needsSync())
                 assertEquals(1, server.requestCount)
                 server.enqueue(MockResponse().setResponseCode(500))
-                withContext(Dispatchers.Main) { vm.retryLoading() }
-                vm.sync.first { it.issue?.message == "Ошибка сервера" }
+                assertEquals(ServerFailure.ServerError, repository.refresh())
                 assertEquals(2, server.requestCount)
                 assertEquals(ServerListUiState.Empty, vm.serverListState.value)
             }

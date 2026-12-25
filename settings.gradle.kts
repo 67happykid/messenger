@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MessengerLab9"
+rootProject.name = "MessengerLab10"
 include(":app")
 include(":server-api", ":backend")

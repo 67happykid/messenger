@@ -2,6 +2,7 @@ package com.example.messenger.data.server
 
 import com.example.messenger.server.api.ServerDetailsDto
 import com.example.messenger.server.api.ServerPageDto
+import com.example.messenger.server.api.ServerPatch
 import com.example.messenger.server.api.ServerSummaryDto
 import com.example.messenger.ui.server.ChannelType
 import com.example.messenger.ui.server.ServerChannel
@@ -10,6 +11,9 @@ import com.example.messenger.ui.server.ServerMember
 import com.example.messenger.ui.server.ServerRole
 
 internal class ServerApi(private val remote: RemoteServerDataSource) {
+    suspend fun send(changes: Map<Int, ServerPatch>) =
+        remote.send(changes).map { require(it.accepted == changes.size) }
+
     suspend fun search(query: String, sortByName: Boolean, cursor: String?): ServerResult<ServerPage> =
         remote.search(query, sortByName, cursor).map { dto -> dto.toDomain(cursor) }
 

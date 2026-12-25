@@ -24,6 +24,7 @@ android {
     buildTypes {
         debug {
             if (providers.gradleProperty("isolatedLab9").isPresent) applicationIdSuffix = ".lab9check"
+            if (providers.gradleProperty("isolatedLab10").isPresent) applicationIdSuffix = ".lab10check"
         }
         release {
             optimization {
@@ -44,6 +45,7 @@ android {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
+    implementation("androidx.work:work-runtime:2.11.0")
     implementation("androidx.room:room-runtime:2.8.4")
     ksp("androidx.room:room-compiler:2.8.4")
     implementation(platform(libs.androidx.compose.bom))

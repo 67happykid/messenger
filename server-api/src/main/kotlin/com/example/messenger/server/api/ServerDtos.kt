@@ -34,3 +34,14 @@ data class ServerMemberDto(val id: Int, val name: String, val role: String)
 data class ServerErrorDto(val code: String? = null)
 
 const val DEMO_SERVER_TOKEN = "messenger-local-demo"
+
+@Serializable
+data class ServerPatch(
+    val hidden: Boolean = false,
+    val name: String? = null,
+    val channels: Map<Int, ServerChannelDto?> = emptyMap(),
+    val roles: Map<Int, String?> = emptyMap()
+)
+
+@Serializable
+data class SyncReceipt(val accepted: Int)

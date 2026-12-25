@@ -42,7 +42,11 @@ internal data class MemberEntity(
 
 // Локальные настройки ЛР8 живут независимо от заменяемого снимка API.
 @Entity(tableName = "server_edits")
-internal data class EditEntity(@PrimaryKey val serverId: Int, val changes: String)
+internal data class EditEntity(
+    @PrimaryKey val serverId: Int,
+    val changes: String,
+    @ColumnInfo(defaultValue = "0") val pending: Boolean = false
+)
 
 internal data class ServerWithDetails(
     @Embedded val server: ServerEntity,
@@ -59,6 +63,29 @@ internal data class CatalogWithServers(
 
 @Dao
 internal interface ServerDao {
+    @Query("SELECT * FROM server_sync ORDER BY rowid DESC LIMIT 1")
+    fun observeSync(): Flow<SyncOperation?>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun enqueue(operation: SyncOperation)
+
+    @Query("UPDATE server_sync SET status = :status WHERE id = :id AND status IN ('QUEUED', 'RUNNING', 'RETRYING')")
+    suspend fun finishInterrupted(id: String, status: SyncStatus)
+
+    @Upsert suspend fun record(operation: SyncOperation)
+
+    @Query("SELECT * FROM server_sync WHERE id = :id")
+    suspend fun operation(id: String): SyncOperation?
+
+    @Query("DELETE FROM server_sync WHERE rowid NOT IN (SELECT rowid FROM server_sync ORDER BY rowid DESC LIMIT 30)")
+    suspend fun trimHistory()
+
+    @Query("SELECT * FROM server_edits WHERE pending = 1")
+    suspend fun pending(): List<EditEntity>
+
+    @Query("DELETE FROM server_edits WHERE serverId = :id")
+    suspend fun removeEdit(id: Int)
+
     @Transaction
     @Query("SELECT * FROM catalog WHERE id = 1")
     fun observe(): Flow<CatalogWithServers?>
@@ -77,8 +104,8 @@ internal interface ServerDao {
 
 @Database(
     entities = [CatalogEntity::class, ServerEntity::class, ChannelEntity::class,
-        MemberEntity::class, EditEntity::class],
-    version = 2
+        MemberEntity::class, EditEntity::class, SyncOperation::class],
+    version = 3
 )
 internal abstract class ServerDatabase : RoomDatabase() {
     abstract fun servers(): ServerDao
@@ -90,9 +117,22 @@ internal abstract class ServerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_edits ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("""
+                    CREATE TABLE server_sync (
+                        id TEXT NOT NULL PRIMARY KEY, status TEXT NOT NULL,
+                        attempt INTEGER NOT NULL, completed INTEGER NOT NULL,
+                        message TEXT NOT NULL, retryAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun open(context: Context, name: String = "servers.db"): ServerDatabase =
             Room.databaseBuilder(context, ServerDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

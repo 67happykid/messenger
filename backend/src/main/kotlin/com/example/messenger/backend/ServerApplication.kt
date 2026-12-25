@@ -18,20 +18,37 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import java.util.Locale
+import com.example.messenger.server.api.ServerPatch
+import com.example.messenger.server.api.SyncReceipt
+import io.ktor.server.request.receive
+import io.ktor.server.routing.put
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.nio.file.Path
 
 fun main() {
     val port = System.getenv("MESSENGER_SERVER_PORT")?.toInt() ?: 8080
     embeddedServer(Netty, host = "127.0.0.1", port = port) {
-        serverApi()
+        serverApi(file = Path.of("lab10-catalog.json"))
     }.start(wait = true)
 }
 
-internal fun Application.serverApi(token: String = DEMO_SERVER_TOKEN) {
+internal fun Application.serverApi(token: String = DEMO_SERVER_TOKEN, file: Path? = null) {
     install(ContentNegotiation) { json() }
-    val servers = demoServers()
-    val serversById = servers.associateBy { it.server.id }
+    val catalog = ServerCatalog(file)
 
     routing {
+        put("/api/changes") {
+            if (!call.authorize(token)) return@put
+            val changes = call.receive<Map<Int, ServerPatch>>()
+            try {
+                withContext(Dispatchers.IO) { catalog.applyChanges(changes) }
+                call.respond(SyncReceipt(changes.size))
+            } catch (_: IllegalArgumentException) {
+                call.respond(HttpStatusCode.BadRequest, ServerErrorDto("INVALID_CHANGES"))
+            }
+        }
+
         get("/api/servers") {
             if (!call.authorize(token)) return@get
             val params = call.request.queryParameters
@@ -47,7 +64,7 @@ internal fun Application.serverApi(token: String = DEMO_SERVER_TOKEN) {
                 return@get
             }
 
-            val matches = servers.map { it.server }.filter { it.name.contains(query, ignoreCase = true) }
+            val matches = catalog.servers.map { it.server }.filter { it.name.contains(query, ignoreCase = true) }
             val ordered = if (sort == "name") {
                 matches.sortedWith(compareBy({ it.name.lowercase(Locale.ROOT) }, { it.id }))
             } else {
@@ -65,7 +82,7 @@ internal fun Application.serverApi(token: String = DEMO_SERVER_TOKEN) {
 
         get("/api/servers/{id}") {
             if (!call.authorize(token)) return@get
-            val server = serversById[call.parameters["id"]?.toIntOrNull()]
+            val server = catalog.servers.find { it.server.id == call.parameters["id"]?.toIntOrNull() }
             if (server == null) {
                 call.respond(HttpStatusCode.NotFound, ServerErrorDto("SERVER_NOT_FOUND"))
             } else {

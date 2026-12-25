@@ -8,6 +8,11 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.api.createClientPlugin
+import com.example.messenger.server.api.ServerPatch
+import com.example.messenger.server.api.SyncReceipt
+import io.ktor.client.request.preparePut
+import io.ktor.client.request.setBody
+import io.ktor.http.contentType
 import io.ktor.client.request.accept
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.HttpResponse
@@ -38,6 +43,7 @@ internal class RemoteServerDataSource(
     private val client: HttpClient,
     private val baseUrl: Url,
     private val clock: Clock = Clock.systemUTC(),
+    private val retryHttp: Boolean = true,
     private val retryDelay: suspend (Int) -> Unit = { attempt ->
         delay(150L * (1 shl attempt) + Random.nextLong(100))
     }
@@ -56,21 +62,28 @@ internal class RemoteServerDataSource(
     suspend fun details(id: Int): ServerResult<ServerDetailsDto> =
         read(url("servers", id.toString()))
 
+    suspend fun send(changes: Map<Int, ServerPatch>): ServerResult<SyncReceipt> =
+        read(url("changes"), API_JSON.encodeToString(changes))
+
     private fun url(vararg path: String, configure: URLBuilder.() -> Unit = {}): Url =
         URLBuilder(baseUrl).apply {
             appendPathSegments(*path)
             configure()
         }.build()
 
-    private suspend inline fun <reified T> read(url: Url): ServerResult<T> {
+    private suspend inline fun <reified T> read(url: Url, body: String? = null): ServerResult<T> {
         try {
             var attempt = 0
             while (true) {
-                val result: ServerResult<T>? = client.prepareGet(url) {
+                val request = if (body == null) client.prepareGet(url) {
                     accept(ContentType.Application.Json)
-                }.execute { response ->
+                } else client.preparePut(url) {
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
+                val result: ServerResult<T>? = request.execute { response ->
                     when {
-                        response.status.value in RETRYABLE_STATUSES && attempt < 2 -> null
+                        response.status.value in RETRYABLE_STATUSES && retryHttp && attempt < 2 -> null
                         response.status.value == 200 ->
                             ServerResult.Success(API_JSON.decodeFromString<T>(response.bodyAsText()))
                         else -> ServerResult.Failure(mapFailure(response))
@@ -99,7 +112,7 @@ internal class RemoteServerDataSource(
         val body = response.bodyAsChannel()
         return try {
             when (response.status.value) {
-                401 -> ServerFailure.Unauthorized
+                401, 403 -> ServerFailure.Unauthorized
                 404 -> ServerFailure.NotFound
                 409 -> {
                     val bytes = body.readRemaining(4097).readByteArray()
@@ -115,6 +128,8 @@ internal class RemoteServerDataSource(
                     ServerFailure.Conflict(staleCursor = code == "STALE_CURSOR")
                 }
                 429 -> ServerFailure.RateLimited(retryAt(response.headers[HttpHeaders.RetryAfter]))
+                408 -> ServerFailure.TimedOut
+                in 400..499 -> ServerFailure.InvalidData
                 in 500..599 -> ServerFailure.ServerError
                 else -> ServerFailure.Unavailable
             }

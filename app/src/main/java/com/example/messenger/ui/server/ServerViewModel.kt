@@ -9,8 +9,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.messenger.data.server.*
-import com.example.messenger.server.api.DEMO_SERVER_TOKEN
-import io.ktor.http.Url
 import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.flow.*
@@ -82,7 +80,7 @@ sealed interface ServerListUiState {
 
 data class ServerLoadIssue(val message: String, val action: String, val retryAt: Instant? = null)
 
-private fun ServerFailure.toIssue(): ServerLoadIssue = when (this) {
+internal fun ServerFailure.toIssue(): ServerLoadIssue = when (this) {
     ServerFailure.Storage -> ServerLoadIssue("Ошибка записи в базу", "Повторить")
     ServerFailure.Unauthorized -> ServerLoadIssue("Сеанс истёк. Войдите снова.", "Войти снова")
     ServerFailure.NotFound -> ServerLoadIssue("Сервер не найден", "Обновить")
@@ -133,6 +131,7 @@ sealed interface ServerAction {
 data class SyncState(
     val updatedAt: Long? = null,
     val refreshing: Boolean = false,
+    val progress: String? = null,
     val stale: Boolean = false,
     val issue: ServerLoadIssue? = null
 )
@@ -142,9 +141,12 @@ private val sortKey = booleanPreferencesKey("sort_by_name")
 
 class ServerViewModel internal constructor(
     application: Application,
-    private val repository: ServerRepository
+    private val repository: ServerRepository,
+    private val scheduler: ServerSync? = null
 ) : AndroidViewModel(application) {
-    constructor(application: Application) : this(application, LocalServerConnection.repository(application))
+    constructor(application: Application) : this(
+        application, ServerSync.get(application).repository, ServerSync.get(application)
+    )
     private val preferences = application.serverPreferences
     private val _uiState = MutableStateFlow(ServerUiState())
     val uiState = _uiState.asStateFlow()
@@ -158,12 +160,9 @@ class ServerViewModel internal constructor(
     private val _sync = MutableStateFlow(SyncState())
     val sync = _sync.asStateFlow()
     private val limit = MutableStateFlow(5)
-    private var failure: ServerFailure? = null
-    private var networkChecked = false
+    private var operation: SyncOperation? = null
     private var allowed = false
     private var connected = false
-    private var loaded = false
-    private var lastAttempt: Long? = null
     private var saving = false
 
     val serverListState = combine(cache, query, sortByName, limit, sync) { catalog, text, sort, count, status ->
@@ -192,36 +191,62 @@ class ServerViewModel internal constructor(
                         else -> next
                     }
                 }
-                loaded = true
-                checkFreshness()
+                updateStatus()
+            }
+        }
+        viewModelScope.launch {
+            scheduler?.reconcile()
+            repository.dao.observeSync().collect {
+                operation = it
+                updateStatus()
+            }
+        }
+    }
+
+    fun opened(permission: Boolean) {
+        allowed = permission
+        updateStatus()
+        if (!permission) return
+        scheduler?.schedulePeriodic()
+        viewModelScope.launch {
+            if (repository.needsSync()) {
+                retryLoading()
             }
         }
     }
 
     fun checkNetwork(permission: Boolean, available: Boolean) {
-        val restored = (!allowed || !connected) && permission && available
-        networkChecked = true
         allowed = permission
         connected = available
-        if (restored) lastAttempt = null
-        checkFreshness()
+        updateStatus()
     }
 
-    private fun checkFreshness() {
-        if (!loaded || !networkChecked) return
-        val now = System.currentTimeMillis()
+    private fun updateStatus() {
         val catalog = cache.value
-        val expired = catalog == null || catalog.isStale(now)
+        val task = operation
+        val progress = when (task?.status) {
+            SyncStatus.QUEUED -> "В очереди"
+            SyncStatus.RUNNING -> "Получено серверов: ${task.completed}"
+            SyncStatus.RETRYING -> "${task.message}. Ожидание повтора (${task.attempt}/3)"
+            else -> null
+        }
         val issue = when {
             !allowed -> ServerLoadIssue("Для обновления нужен доступ к локальной сети", "Разрешить доступ")
+            progress != null -> null
+            task?.status == SyncStatus.FAILED -> ServerLoadIssue(
+                task.message.ifBlank { "Ошибка синхронизации" }, "Повторить", Instant.ofEpochMilli(task.retryAt)
+            )
+            task?.status == SyncStatus.CANCELLED -> ServerLoadIssue("Обновление отменено", "Повторить")
             !connected -> ServerLoadIssue("Нет сети", "Повторить")
-            else -> failure?.toIssue()
+            else -> null
         }
-        _sync.update { it.copy(
-            updatedAt = catalog?.updatedAt, stale = expired || issue != null, issue = issue
-        ) }
-        val retryDue = lastAttempt?.let { now - it >= 30_000 || now < it } ?: true
-        if (allowed && connected && (expired || failure != null) && retryDue) retryLoading()
+        _sync.value = SyncState(
+            updatedAt = catalog?.updatedAt,
+            refreshing = progress != null && allowed,
+            progress = if (!connected && progress != null) "Ожидание сети" else progress,
+            stale = catalog == null || catalog.isStale(System.currentTimeMillis()) || issue != null,
+            issue = issue
+        )
     }
 
     fun setQuery(value: String) {
@@ -243,20 +268,12 @@ class ServerViewModel internal constructor(
     fun loadMore() { limit.value += 5 }
 
     fun retryLoading() {
-        if (!allowed || !connected || sync.value.refreshing) return
-        if (sync.value.issue?.retryAt?.isAfter(Instant.now()) == true) return
-        if (failure == ServerFailure.Unauthorized) LocalServerConnection.signIn()
-        _sync.update { it.copy(refreshing = true, issue = null) }
-        viewModelScope.launch {
-            failure = repository.refresh()
-            lastAttempt = System.currentTimeMillis()
-            _sync.update { it.copy(refreshing = false) }
-            checkFreshness()
-        }
+        if (!allowed || sync.value.refreshing || sync.value.issue?.retryAt?.isAfter(Instant.now()) == true) return
+        viewModelScope.launch { scheduler?.request() }
     }
 
-    fun offlineNotice() {
-        _uiState.update { it.copy(notice = "Для управления сервером восстановите связь и обновите данные") }
+    fun cancelSync() {
+        viewModelScope.launch { scheduler?.cancel() }
     }
 
     fun onAction(action: ServerAction) {
@@ -285,8 +302,8 @@ class ServerViewModel internal constructor(
             _uiState.value = next
             return
         }
-        if (!allowed || !connected || saving || failure != null) {
-            _uiState.update { it.copy(notice = if (saving) "Сохранение…" else "Для изменений обновите данные при наличии сети") }
+        if (saving) {
+            _uiState.update { it.copy(notice = "Сохранение…") }
             return
         }
         val updated = next.servers.associateBy { it.id }
@@ -296,31 +313,15 @@ class ServerViewModel internal constructor(
             try {
                 val error = repository.saveChanges(original, updated[original.id])
                 if (error != null) {
-                    failure = error
-                    lastAttempt = System.currentTimeMillis()
-                    checkFreshness()
                     _uiState.update { it.copy(notice = "Изменения не сохранены. " + error.toIssue().message) }
+                } else if (allowed) {
+                    launch { scheduler?.requestAfterEdit() }
                 }
             } finally {
                 saving = false
             }
         }
     }
-}
-
-private object LocalServerConnection {
-    private val endpoint = Url("http://127.0.0.1:8080/api/")
-    @Volatile private var token = DEMO_SERVER_TOKEN
-    private val client = createServerHttpClient(endpoint, { token })
-    private var instance: ServerRepository? = null
-
-    @Synchronized
-    fun repository(context: Context): ServerRepository = instance ?: ServerRepository(
-        ServerApi(RemoteServerDataSource(client, endpoint)),
-        LocalServerDataSource(ServerDatabase.open(context.applicationContext))
-    ).also { instance = it }
-
-    fun signIn() { token = DEMO_SERVER_TOKEN }
 }
 
 private fun ServerUiState.selectServer(serverId: Int?): ServerUiState {

@@ -19,7 +19,7 @@ internal const val TITLE = "title"
 internal const val PROFILE = "profile"
 
 class MessageSyncScheduler(context: Context, val profile: String) {
-    private val work = WorkManager.getInstance(context)
+    private val work by lazy { WorkManager.getInstance(context.applicationContext) }
     private val connected = Constraints.Builder()
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .build()

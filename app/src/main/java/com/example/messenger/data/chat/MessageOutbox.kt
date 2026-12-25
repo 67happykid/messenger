@@ -1,5 +1,9 @@
 package com.example.messenger.data.chat
 
+import com.example.messenger.di.MessageScope
+import java.time.Clock
+import javax.inject.Inject
+import javax.inject.Singleton
 import androidx.room.withTransaction
 import androidx.work.ExistingWorkPolicy
 import java.util.concurrent.ConcurrentHashMap
@@ -10,6 +14,7 @@ import com.example.messenger.data.local.entity.MessageEntity
 import com.example.messenger.data.local.entity.MessageThreadEntity
 import com.example.messenger.data.local.mapper.toDomain
 import com.example.messenger.data.local.mapper.toEntity
+import com.example.messenger.data.network.MessageRemoteDataSource
 import com.example.messenger.data.repository.ChatMessage
 import com.example.messenger.domain.LoadResult
 import com.example.messenger.domain.NetworkError
@@ -26,11 +31,13 @@ class MessageLocks {
     fun forChat(chatId: Int): Mutex = locks.computeIfAbsent(chatId) { Mutex() }
 }
 
-class MessageOutbox(
+@Singleton
+class MessageOutbox @Inject constructor(
     private val database: MessengerDatabase,
-    private val remote: NetworkMessageRepo,
+    private val remote: MessageRemoteDataSource,
     private val scheduler: MessageSyncScheduler,
-    private val scope: CoroutineScope,
+    @MessageScope private val scope: CoroutineScope,
+    private val clock: Clock,
     private val network: MessageLocks
 ) {
     private val dao = database.messageDao()
@@ -79,7 +86,7 @@ class MessageOutbox(
 
     suspend fun retry(chatId: Int, id: String) = changes.forChat(chatId).withLock {
         val tail = dao.lastQueuedTime(chatId)
-        val timestamp = maxOf(System.currentTimeMillis(), (tail ?: 0L) + 1)
+        val timestamp = maxOf(clock.millis(), (tail ?: 0L) + 1)
         if (dao.retry(chatId, id, timestamp) == 1) schedule(chatId, wasEmpty = tail == null)
     }
 
@@ -106,7 +113,7 @@ class MessageOutbox(
         val entry = changes.forChat(chatId).withLock {
             database.withTransaction {
                 val row = dao.head(chatId) ?: return@withTransaction null
-                if (row.retryAfter > System.currentTimeMillis()) return@withTransaction row
+                if (row.retryAfter > clock.millis()) return@withTransaction row
                 if (row.attemptCount >= MAX_ATTEMPTS) {
                     val failed = row.copy(status = "failed", failureReason = "limit",
                         uncertain = row.uncertain || row.status == "sending")
@@ -137,7 +144,7 @@ class MessageOutbox(
                     val error = result.error
                     val retry = error.isTemporary() && entry.attemptCount < MAX_ATTEMPTS
                     val wait = (error as? NetworkError.RateLimited)?.retryAfterMillis ?: 0L
-                    val now = System.currentTimeMillis()
+                    val now = clock.millis()
                     dao.upsertMessages(listOf(entry.copy(
                         status = if (retry) "pending" else "failed",
                         failureReason = if (error == NetworkError.Unauthorized) "authorization" else "request",

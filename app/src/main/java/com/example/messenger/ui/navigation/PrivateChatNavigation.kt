@@ -1,5 +1,7 @@
 package com.example.messenger.ui.navigation
 
+import com.example.messenger.ui.screens.MessageColors
+import com.example.messenger.ui.theme.AppTheme
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -12,12 +14,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.messenger.MessengerApplication
 import com.example.messenger.ui.viewmodel.PrivateMessagesViewModel
 import com.example.messenger.ui.screens.CallScreen
 import com.example.messenger.ui.screens.PrivateMessagesScreen
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 
 enum class Screen {
     MessageScreen,
@@ -31,12 +31,15 @@ fun PrivateChatNavigation(
     chatTitle: String,
     onChatBackClick: () -> Unit
 ) {
-    val container = (LocalContext.current.applicationContext as MessengerApplication).container
-    val messagesViewModel: PrivateMessagesViewModel = viewModel(
-        key = "private-chat-$chatId",
-        factory = PrivateMessagesViewModel.factory(chatId,
-            container.messageRepo, container::reauthorizeDemo)
-    )
+    val messagesViewModel =
+        hiltViewModel<
+                PrivateMessagesViewModel,
+                PrivateMessagesViewModel.Factory>(
+            key = "private-chat-$chatId",
+            creationCallback = { factory ->
+                factory.create(chatId)
+            }
+        )
     val startScreen = if (inviteToken != null && inviteToken.take(4) == "call")
         Screen.VoiceScreen
     else Screen.MessageScreen
@@ -61,6 +64,12 @@ fun PrivateChatNavigation(
     ) { targetScreen ->
         when (targetScreen) {
             Screen.MessageScreen -> PrivateMessagesScreen(
+                colors = AppTheme.colors.let {
+                    MessageColors(
+                        it.mainBackground, it.layoutBackground, it.textColor,
+                        it.foundMessBackground, it.messageBackground, it.searchField
+                    )
+                },
                 viewModel = messagesViewModel,
                 chatTitle = chatTitle,
                 onBackClick = onChatBackClick,

@@ -3,18 +3,26 @@ package com.example.messenger.background
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.example.messenger.MessengerApplication
+import androidx.hilt.work.HiltWorker
+import com.example.messenger.data.chat.MessageOutbox
+import com.example.messenger.data.sync.MessageSyncCoordinator
+import com.example.messenger.domain.message.MessageError
+import com.example.messenger.domain.message.MessageRepository
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
 import com.example.messenger.data.chat.MAX_ATTEMPTS
 import com.example.messenger.data.chat.isTemporary
-import com.example.messenger.domain.LoadResult
 import com.example.messenger.domain.NetworkError
 
-abstract class MessageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    protected val container = (applicationContext as MessengerApplication).container
+abstract class MessageWorker(
+    context: Context,
+    params: WorkerParameters,
+    protected val scheduler: MessageSyncScheduler
+) : CoroutineWorker(context, params) {
     protected val chatId = inputData.getInt(CHAT_ID, -1)
 
     final override suspend fun doWork(): Result {
-        if (inputData.getString(PROFILE) != container.scheduler.profile) return Result.failure()
+        if (inputData.getString(PROFILE) != scheduler.profile) return Result.failure()
         return execute()
     }
 
@@ -25,10 +33,15 @@ abstract class MessageWorker(context: Context, params: WorkerParameters) : Corou
         else Result.failure()
 }
 
-class MessageSendWorker(context: Context, params: WorkerParameters) : MessageWorker(context, params) {
+@HiltWorker
+class MessageSendWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted params: WorkerParameters,
+    scheduler: MessageSyncScheduler,
+    private val outbox: MessageOutbox
+) : MessageWorker(context, params, scheduler) {
     override suspend fun execute(): Result {
         if (chatId <= 0) return Result.failure()
-        val outbox = container.messageOutbox
         if (inputData.getString(MESSAGE_ID) != null) {
             outbox.restoreChat(chatId)
             return Result.success()
@@ -37,29 +50,51 @@ class MessageSendWorker(context: Context, params: WorkerParameters) : MessageWor
     }
 }
 
-class MessageDirectoryWorker(context: Context, params: WorkerParameters) : MessageWorker(context, params) {
+@HiltWorker
+class MessageDirectoryWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted params: WorkerParameters,
+    scheduler: MessageSyncScheduler,
+    private val sync: MessageSyncCoordinator,
+    private val outbox: MessageOutbox
+) : MessageWorker(context, params, scheduler) {
     override suspend fun execute(): Result {
-        container.messageOutbox.restoreQueue()
-        val error = container.forEachChat { chat ->
-            container.scheduler.sync(chat.id, chat.title)
+        outbox.restoreQueue()
+        val error = sync.forEachChat { chat ->
+            scheduler.sync(chat.id, chat.title)
         }
         return if (error == null) Result.success() else failed(error)
     }
 }
 
-class MessageSyncWorker(context: Context, params: WorkerParameters) : MessageWorker(context, params) {
+@HiltWorker
+class MessageSyncWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted params: WorkerParameters,
+    scheduler: MessageSyncScheduler,
+    private val repo: MessageRepository
+) : MessageWorker(context, params, scheduler) {
     override suspend fun execute(): Result {
         val title = inputData.getString(TITLE) ?: return Result.failure()
-        return when (val result = container.messageRepo.refresh(chatId, title)) {
-            is LoadResult.Failure -> failed(result.error)
-            is LoadResult.Success -> Result.success()
+        if (chatId <= 0) return Result.failure()
+        return when (repo.refresh(chatId, title)) {
+            null -> Result.success()
+            MessageError.Connection, MessageError.Timeout, MessageError.Unavailable, MessageError.RateLimited ->
+                if (runAttemptCount + 1 < MAX_ATTEMPTS) Result.retry() else Result.failure()
+            else -> Result.failure()
         }
     }
 }
 
-class MessageNotificationWorker(context: Context, params: WorkerParameters) : MessageWorker(context, params) {
+@HiltWorker
+class MessageNotificationWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted params: WorkerParameters,
+    scheduler: MessageSyncScheduler,
+    private val notifications: MessageNotifications
+) : MessageWorker(context, params, scheduler) {
     override suspend fun execute(): Result {
-        container.messageNotifications.publish(chatId)
+        notifications.publish(chatId)
         return Result.success()
     }
 }

@@ -1,5 +1,9 @@
 package com.example.messenger.background
 
+import javax.inject.Inject
+import javax.inject.Singleton
+import dagger.hilt.android.qualifiers.ApplicationContext
+import com.example.messenger.di.MessageScope
 import android.Manifest
 import android.R
 import android.app.NotificationChannel
@@ -28,17 +32,19 @@ internal const val REPLY = "com.example.messenger.REPLY"
 internal const val DISMISS = "com.example.messenger.DISMISS"
 internal const val REPLY_TEXT = "reply"
 internal const val LAST_ID = "lastMessage"
-private const val CHANNEL = "private_messages"
+internal const val CHANNEL = "private_messages"
 
-class MessageNotifications(
-    context: Context,
+@Singleton
+class MessageNotifications @Inject constructor(
+    @ApplicationContext context: Context,
     private val dao: MessageDao,
-    private val profile: String,
-    private val scope: CoroutineScope
+    scheduler: MessageSyncScheduler,
+    private val settings: SettingsRepo,
+    @MessageScope private val scope: CoroutineScope
 ) {
     private val app = context.applicationContext
     private val manager = app.getSystemService(NotificationManager::class.java)!!
-    private val settings = SettingsRepo(app)
+    private val profile = scheduler.profile
     private val lock = Mutex()
 
     @Volatile

@@ -1,23 +1,29 @@
 package com.example.messenger
 
 import android.app.Application
-import android.content.pm.ApplicationInfo
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
+import com.example.messenger.data.sync.MessageSyncCoordinator
+import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 
-class MessengerApplication : Application() {
+@HiltAndroidApp
+class MessengerApplication : Application(),
+    Configuration.Provider {
+
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var messages: MessageSyncCoordinator
 
     override fun onCreate() {
         super.onCreate()
-        container.startMessages()
+        messages.startMessages()
     }
 
-    val container: AppContainer by lazy {
-        AppContainer(
-            context = this,
-            // Токен для второго аккаунта для проверки обмена сообщениями
-            // demoToken = "demo-peer-token",
-            enableNetworkLogging =
-                (applicationInfo.flags and
-                        ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        )
-    }
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .build()
 }

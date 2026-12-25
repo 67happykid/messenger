@@ -56,7 +56,7 @@ object NetworkClient {
                 val request = originalRequest.newBuilder()
                     .header("Accept", "application/json")
                     .apply {
-                        if (isApiOrigin && requestUrl.host == "127.0.0.1") {
+                        if (isApiOrigin && (requestUrl.host == "127.0.0.1" || requestUrl.host == "localhost")) {
                             header("Connection", "close")
                         }
                         if (isApiOrigin && !token.isNullOrBlank()) {

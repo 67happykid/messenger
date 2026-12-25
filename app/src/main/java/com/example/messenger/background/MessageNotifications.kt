@@ -32,7 +32,7 @@ internal const val REPLY = "com.example.messenger.REPLY"
 internal const val DISMISS = "com.example.messenger.DISMISS"
 internal const val REPLY_TEXT = "reply"
 internal const val LAST_ID = "lastMessage"
-private const val CHANNEL = "private_messages"
+internal const val CHANNEL = "private_messages"
 
 @Singleton
 class MessageNotifications @Inject constructor(

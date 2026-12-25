@@ -56,7 +56,14 @@ class MainActivity : ComponentActivity() {
     private var notificationChatId by mutableStateOf<Int?>(null)
     private val requestNotifications = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) {}
+    ) { granted ->
+        Toast.makeText(
+            this,
+            if (granted) "Уведомления разрешены"
+            else "Уведомления отключены",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
 
     private var inviteToken by mutableStateOf<String?>(null)
 

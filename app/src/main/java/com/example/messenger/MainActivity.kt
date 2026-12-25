@@ -13,7 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.tooling.preview.Preview
 import com.example.messenger.ui.screens.ErrorScreen
 import com.example.messenger.ui.screens.LoadingScreen
-import com.example.messenger.ui.screens.ServerScreen
 import kotlin.random.Random
 import android.widget.Toast
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -28,6 +27,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.messenger.ui.settings.AppSettingsViewModel
 import com.example.messenger.data.user.DemoUserRepo
 
+@dagger.hilt.android.AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
     private var inviteToken by mutableStateOf<String?>(null)

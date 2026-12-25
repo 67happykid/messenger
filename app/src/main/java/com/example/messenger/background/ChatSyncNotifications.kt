@@ -98,6 +98,6 @@ object ChatSyncNotifications {
         }
     }
 
-    private const val CHANNEL_ID = "chat_sync_results"
+    internal const val CHANNEL_ID = "chat_sync_results"
     private const val NOTIFICATION_ID = 1001
 }

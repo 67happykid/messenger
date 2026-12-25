@@ -31,22 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 fun ChatSyncPanel(
     scheduler: ChatSyncScheduler
 ) {
-    val context = LocalContext.current
-
-    val notificationPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        Toast.makeText(
-            context,
-            if (granted) {
-                "Уведомления разрешены"
-            } else {
-                "Результат синхронизации будет доступен в приложении"
-            },
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-
     val syncViewModel: ChatSyncViewModel = viewModel(
         factory = ChatSyncViewModel.factory(scheduler)
     )
@@ -126,17 +110,7 @@ fun ChatSyncPanel(
             )
         }
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            TextButton(
-                onClick = {
-                    notificationPermission.launch(
-                        Manifest.permission.POST_NOTIFICATIONS
-                    )
-                }
-            ) {
-                Text("Разрешить уведомления")
-            }
-        }
+        NotificationPermissionSection()
 
         Row {
             TextButton(

@@ -36,6 +36,7 @@ import javax.inject.Inject
 import com.example.messenger.background.ChatSyncScheduler
 import com.example.messenger.data.network.DemoSession
 import com.example.messenger.domain.ChatRepo
+import android.content.pm.PackageManager
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -67,9 +68,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         handleIntent(intent)
-        val prefs = getSharedPreferences("message_notifications", MODE_PRIVATE)
-        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked", false)) {
-            prefs.edit().putBoolean("asked", true).apply()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
             requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         lifecycleScope.launch {
